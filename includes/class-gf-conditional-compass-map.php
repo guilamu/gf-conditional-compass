@@ -30,23 +30,6 @@ class GF_Conditional_Logic_Map
 	private static $instance = null;
 
 	/**
-	 * Operator translation map
-	 *
-	 * @var array
-	 */
-	private static $operator_map = array(
-		'is'          => 'is',
-		'isnot'       => 'is not',
-		'>'           => 'is greater than',
-		'<'           => 'is less than',
-		'>='          => 'is greater than or equal to',
-		'<='          => 'is less than or equal to',
-		'contains'    => 'contains',
-		'starts_with' => 'starts with',
-		'ends_with'   => 'ends with',
-	);
-
-	/**
 	 * Get instance of this class
 	 *
 	 * @return GF_Conditional_Logic_Map
@@ -95,9 +78,10 @@ class GF_Conditional_Logic_Map
 	public function add_settings_menu($menu_items, $form_id)
 	{
 		$menu_items[] = array(
-			'name'  => 'gf_conditional_logic_map',
-			'label' => 'Conditional Compass',
-			'icon'  => $this->get_compass_icon(),
+			'name'         => 'gf_conditional_logic_map',
+			'label'        => 'Conditional Compass',
+			'icon'         => $this->get_compass_icon(),
+			'capabilities' => array('gravityforms_edit_forms'),
 		);
 
 		return $menu_items;
@@ -120,7 +104,7 @@ class GF_Conditional_Logic_Map
 
 		// Early return if not on the conditional logic map page
 		$subview = sanitize_text_field(rgget('subview'));
-		if ($subview !== 'gf_conditional_logic_map') {
+		if ($subview !== 'gf_conditional_logic_map' || ! GFCommon::current_user_can_any('gravityforms_edit_forms')) {
 			return;
 		}
 
@@ -132,92 +116,51 @@ class GF_Conditional_Logic_Map
 			GFFIELDIDCOND_VERSION
 		);
 
-		// Enqueue main JavaScript file (needed for form builder badge toggles)
 		wp_enqueue_script(
-			'gf-conditional-compass',
-			GFFIELDIDCOND_PLUGIN_URL . 'assets/js/gf-conditional-compass.js',
+			'gf-conditional-compass-map',
+			GFFIELDIDCOND_PLUGIN_URL . 'assets/js/gf-conditional-compass-map.js',
 			array('jquery'),
 			GFFIELDIDCOND_VERSION,
 			true
 		);
 
-		// Pass translations to main JS file (required for badge functionality)
-		wp_localize_script(
-			'gf-conditional-compass',
-			'gfFieldIdCondTranslations',
-			array(
-				'currentTime'               => __('Current Time', 'gf-conditional-compass'),
-				'currentDate'               => __('Current Date', 'gf-conditional-compass'),
-				'yesterday'                 => __('Yesterday', 'gf-conditional-compass'),
-				'tomorrow'                  => __('Tomorrow', 'gf-conditional-compass'),
-				'lastWeek'                  => __('Last Week', 'gf-conditional-compass'),
-				'nextWeek'                  => __('Next Week', 'gf-conditional-compass'),
-				'lastMonth'                 => __('Last Month', 'gf-conditional-compass'),
-				'nextMonth'                 => __('Next Month', 'gf-conditional-compass'),
-				'lastYear'                  => __('Last Year', 'gf-conditional-compass'),
-				'nextYear'                  => __('Next Year', 'gf-conditional-compass'),
-				'field'                     => __('field', 'gf-conditional-compass'),
-				'thisField'                 => __('This field', 'gf-conditional-compass'),
-				'willBeDisplayedIf'         => __('will be displayed if', 'gf-conditional-compass'),
-				'willBeHiddenIf'            => __('will be hidden if', 'gf-conditional-compass'),
-				'isEmpty'                   => __('is empty', 'gf-conditional-compass'),
-				'isNotEmpty'                => __('is not empty', 'gf-conditional-compass'),
-				'hasConditionalLogic'       => __('Has conditional logic', 'gf-conditional-compass'),
-				'usedInConditionalLogic'    => __('Used in conditional logic', 'gf-conditional-compass'),
-				'usedAsConditionIn'         => __('Used as condition in', 'gf-conditional-compass'),
-				'allConditionsMustBeMet'    => __('All conditions must be met', 'gf-conditional-compass'),
-				'anyConditionCanBeMet'      => __('Any condition can be met', 'gf-conditional-compass'),
-				'hideFieldIdBadges'         => __('Hide field ID badges', 'gf-conditional-compass'),
-				'hideUsedDependencies'      => __('Hide "is used" dependencies', 'gf-conditional-compass'),
-				'hideDependsOnDependencies' => __('Hide "depends on" dependencies', 'gf-conditional-compass'),
-				'hideConditionSummaries'    => __('Hide condition summaries', 'gf-conditional-compass'),
-				'operators'                 => array(
-					'is'                   => __('is', 'gf-conditional-compass'),
-					'isnot'                => __('is not', 'gf-conditional-compass'),
-					'greaterThan'          => __('is greater than', 'gf-conditional-compass'),
-					'lessThan'             => __('is less than', 'gf-conditional-compass'),
-					'greaterThanOrEqual'   => __('is greater than or equal to', 'gf-conditional-compass'),
-					'lessThanOrEqual'      => __('is less than or equal to', 'gf-conditional-compass'),
-					'contains'             => __('contains', 'gf-conditional-compass'),
-					'startsWith'           => __('starts with', 'gf-conditional-compass'),
-					'endsWith'             => __('ends with', 'gf-conditional-compass'),
-					'isIn'                 => __('is in', 'gf-conditional-compass'),
-					'isNotIn'              => __('is not in', 'gf-conditional-compass'),
-				),
-			)
-		);
+		$form = GFAPI::get_form(absint(rgget('id')));
 
-		// Pass plugin URL to main JS
-		wp_add_inline_script(
-			'gf-conditional-compass',
-			'var gfFieldIdCondPluginUrl = ' . json_encode(GFFIELDIDCOND_PLUGIN_URL) . ';',
-			'before'
-		);
-
-		// Enqueue map-specific JavaScript
-		wp_enqueue_script(
-			'gf-conditional-compass-map',
-			GFFIELDIDCOND_PLUGIN_URL . 'assets/js/gf-conditional-compass-map.js',
-			array('jquery', 'gf-conditional-compass'),
-			GFFIELDIDCOND_VERSION,
-			true
-		);
-
-		// Localize map script with translations
-		wp_localize_script(
-			'gf-conditional-compass-map',
-			'gfCondLogicMapL10n',
-			array(
+		$data = array(
+			'map'         => is_array($form) ? $this->get_map_data($form) : null,
+			'preferences' => gfcc_get_preferences_config(),
+			'i18n'        => array(
 				'copiedToClipboard' => __('Copied to clipboard!', 'gf-conditional-compass'),
 				'copyFailed'        => __('Failed to copy. Please select and copy manually.', 'gf-conditional-compass'),
-				'naturalLanguage'   => __('Natural Language', 'gf-conditional-compass'),
+				'noFields'          => __('No fields found.', 'gf-conditional-compass'),
+				/* translators: %s: field ID */
+				'fieldNumber'       => __('Field %s', 'gf-conditional-compass'),
+				'nextButton'        => __('Next button', 'gf-conditional-compass'),
+				'showIf'            => __('SHOW IF', 'gf-conditional-compass'),
+				'hideIf'            => __('HIDE IF', 'gf-conditional-compass'),
+				'all'               => __('ALL', 'gf-conditional-compass'),
+				'any'               => __('ANY', 'gf-conditional-compass'),
+				'isUsedBy'          => __('IS USED BY', 'gf-conditional-compass'),
+				/* translators: %s: condition, such as "is greater than 3" */
+				'condition'         => __('(condition: %s)', 'gf-conditional-compass'),
 				'sentenceStart'     => __('The %1$s field (%2$s),', 'gf-conditional-compass'),
+				/* translators: 1: name of the Page field, 2: field ID */
+				'sentenceStartNext' => __('The Next button of the %1$s field (%2$s),', 'gf-conditional-compass'),
+				/* translators: %1$s: text of the submit button */
+				'sentenceStartSubmit' => __('The submit button (%1$s),', 'gf-conditional-compass'),
+				'unnamed'           => __('unnamed', 'gf-conditional-compass'),
 				'willBeShown'       => __('will be shown if', 'gf-conditional-compass'),
 				'willBeHidden'      => __('will be hidden if', 'gf-conditional-compass'),
 				'connectorAnd'      => __(' AND ', 'gf-conditional-compass'),
 				'connectorOr'       => __(' OR ', 'gf-conditional-compass'),
 				'conditionPart'     => __('the %1$s field (%2$s) %3$s', 'gf-conditional-compass'),
-			)
+			),
+		);
+
+		wp_add_inline_script(
+			'gf-conditional-compass-map',
+			'window.gfccMap = ' . wp_json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) . ';',
+			'before'
 		);
 	}
 
@@ -290,313 +233,231 @@ class GF_Conditional_Logic_Map
 
 		if (! empty($form_info['description'])) {
 			return sprintf(
-				__('Conditional Logic Map for form %s (%s)', 'gf-conditional-compass'),
+				/* translators: 1: form title, 2: form description */
+				__('Conditional Logic Map for form %1$s (%2$s)', 'gf-conditional-compass'),
 				$form_info['name'],
 				$form_info['description']
 			);
 		}
 
 		return sprintf(
+			/* translators: %s: form title */
 			__('Conditional Logic Map for form %s', 'gf-conditional-compass'),
 			$form_info['name']
 		);
 	}
 
 	/**
-	 * Generate the conditional logic text map
-	 *
-	 * Uses array-based string building for better performance with large forms.
+	 * Get the fields, their conditions and their usages, ready to be laid out by the map script.
 	 *
 	 * @param array $form Form object
-	 * @return string Generated map text
+	 * @return array
 	 */
-	private function generate_map($form)
+	private function get_map_data($form)
 	{
-		$form_info = $this->get_form_info($form);
-		$map_lines = array();
+		$items = array();
 
-		// Build title
-		if (! empty($form_info['description'])) {
-			$title = sprintf(
-				__('Conditional Logic Map for form %s (%s)', 'gf-conditional-compass'),
-				$form_info['name'],
-				$form_info['description']
-			);
-		} else {
-			$title = sprintf(
-				__('Conditional Logic Map for form %s', 'gf-conditional-compass'),
-				$form_info['name']
-			);
-		}
+		foreach ($this->flatten_fields(rgar($form, 'fields')) as $field) {
+			$groups = array($this->get_logic_group($field->conditionalLogic, false));
 
-		$map_lines[] = $title;
-		$map_lines[] = str_repeat('═', 79);
-		$map_lines[] = ''; // Empty line
-
-		// Early return if no fields
-		if (empty($form['fields']) || ! is_array($form['fields'])) {
-			$map_lines[] = __('No fields found.', 'gf-conditional-compass');
-			return implode("\n", $map_lines);
-		}
-
-		// Build usage map (which fields are used by which fields)
-		$usage_map = $this->build_usage_map($form['fields']);
-
-		// Get translated operator map
-		$operator_map = $this->get_operator_map();
-
-		// Generate map for each field
-		foreach ($form['fields'] as $field) {
-			if (! is_object($field) || ! isset($field->id)) {
-				continue; // Skip invalid fields
+			if ($field->type === 'page' && is_array($field->nextButton)) {
+				$groups[] = $this->get_logic_group(rgar($field->nextButton, 'conditionalLogic'), true);
 			}
 
-			$field_lines = $this->generate_field_map($field, $form, $usage_map, $operator_map);
-			$map_lines   = array_merge($map_lines, $field_lines);
+			$items[(string) $field->id] = array(
+				'id'     => (string) $field->id,
+				'type'   => ucfirst((string) $field->type),
+				'label'  => $this->get_field_label($field),
+				'inputs' => $this->get_input_labels($field),
+				'groups' => array_values(array_filter($groups)),
+				'usedBy' => array(),
+			);
 		}
 
-		return implode("\n", $map_lines);
-	}
+		$button = $this->get_logic_group(rgars($form, 'button/conditionalLogic'), false);
 
-	/**
-	 * Build usage map showing which fields are used by which fields
-	 *
-	 * @param array $fields Array of field objects
-	 * @return array Usage map array
-	 */
-	private function build_usage_map($fields)
-	{
-		$usage_map = array();
-
-		if (! is_array($fields)) {
-			return $usage_map;
+		if ($button) {
+			$items['submit'] = array(
+				'id'     => 'submit',
+				'type'   => __('Submit button', 'gf-conditional-compass'),
+				'label'  => $this->clean_label(rgars($form, 'button/text')),
+				'inputs' => array(),
+				'groups' => array($button),
+				'usedBy' => array(),
+			);
 		}
 
-		foreach ($fields as $field) {
-			if (! is_object($field) || empty($field->conditionalLogic) || empty($field->conditionalLogic['rules'])) {
-				continue;
-			}
+		foreach ($items as $id => $item) {
+			foreach ($item['groups'] as $group_index => $group) {
+				foreach ($group['rules'] as $rule_index => $rule) {
+					$source = $rule['source'];
+					$used   = preg_match('/^(\d+)(?:\.\d+)?$/', $source, $match) && isset($items[$match[1]]) ? $match[1] : null;
 
-			foreach ($field->conditionalLogic['rules'] as $rule) {
-				if (! isset($rule['fieldId'])) {
-					continue;
+					$items[$id]['groups'][$group_index]['rules'][$rule_index]['label'] = $this->get_source_label($source, $used === null ? null : $items[$used]);
+					$items[$id]['groups'][$group_index]['rules'][$rule_index]['isField'] = $used !== null || is_numeric($source);
+
+					if ($used !== null) {
+						$items[$used]['usedBy'][] = array(
+							'id'        => (string) $id,
+							'isNext'    => $group['isNext'],
+							'condition' => $rule['condition'],
+						);
+					}
 				}
-
-				$condition_field_id = absint($rule['fieldId']);
-
-				if (! isset($usage_map[$condition_field_id])) {
-					$usage_map[$condition_field_id] = array();
-				}
-
-				$usage_map[$condition_field_id][] = array(
-					'field_id' => $field->id,
-					'operator' => isset($rule['operator']) ? $rule['operator'] : '',
-					'value'    => isset($rule['value']) ? $rule['value'] : '',
-				);
 			}
 		}
 
-		return $usage_map;
-	}
-
-	/**
-	 * Get translated operator map
-	 *
-	 * @return array Operator map with translated strings
-	 */
-	private function get_operator_map()
-	{
-		$map = array();
-
-		foreach (self::$operator_map as $key => $value) {
-			$map[$key] = __($value, 'gf-conditional-compass');
-		}
-
-		return $map;
-	}
-
-	/**
-	 * Generate map lines for a single field
-	 *
-	 * @param object $field        Field object
-	 * @param array  $form         Form object
-	 * @param array  $usage_map    Usage map
-	 * @param array  $operator_map Operator map
-	 * @return array Array of map lines for this field
-	 */
-	private function generate_field_map($field, $form, $usage_map, $operator_map)
-	{
-		$lines = array();
-
-		// Get field properties with fallbacks
-		$field_label = ! empty($field->adminLabel) ? $field->adminLabel : (! empty($field->label) ? $field->label : '');
-		$field_type  = ! empty($field->type) ? ucfirst($field->type) : 'Unknown';
-
-		// Determine if field has dependencies
-		$has_depends_on = ! empty($field->conditionalLogic) && ! empty($field->conditionalLogic['rules']);
-		$has_used_by    = isset($usage_map[$field->id]);
-
-		// Mark unused fields
-		$is_unused = ! $has_depends_on && ! $has_used_by;
-		$unused_start = $is_unused ? '[UNUSED-START]' : '';
-		$unused_end   = $is_unused ? '[UNUSED-END]' : '';
-
-		// Field header line
-		$lines[] = sprintf(
-			'%s[FIELD-ID-START]Field %d[FIELD-ID-END] [FIELD-TYPE-START][%s][FIELD-TYPE-END] "%s"',
-			$unused_start,
-			$field->id,
-			$field_type,
-			$field_label
-		);
-
-		// DEPENDS ON (conditions FROM other fields)
-		if ($has_depends_on) {
-			$depends_lines = $this->generate_depends_on_lines($field, $form, $operator_map);
-			$lines         = array_merge($lines, $depends_lines);
-		}
-
-		// USED BY (conditions TO other fields that use this field)
-		if ($has_used_by) {
-			$used_by_lines = $this->generate_used_by_lines($field, $usage_map, $operator_map);
-			$lines         = array_merge($lines, $used_by_lines);
-		}
-
-		// Close unused marker
-		$lines[] = $unused_end;
-
-		return $lines;
-	}
-
-	/**
-	 * Generate "depends on" lines for a field
-	 *
-	 * @param object $field        Field object
-	 * @param array  $form         Form object
-	 * @param array  $operator_map Operator map
-	 * @return array Array of lines
-	 */
-	private function generate_depends_on_lines($field, $form, $operator_map)
-	{
-		$lines      = array();
-		$logic_type = isset($field->conditionalLogic['logicType']) ? $field->conditionalLogic['logicType'] : 'all';
-		$rules      = $field->conditionalLogic['rules'];
-		$rules_count = count($rules);
-
-		foreach ($rules as $index => $rule) {
-			if (! isset($rule['fieldId'])) {
-				continue;
-			}
-
-			$condition_field_id = absint($rule['fieldId']);
-			$condition_field    = GFFormsModel::get_field($form, $condition_field_id);
-
-			// Get condition field label with fallback
-			if ($condition_field && is_object($condition_field)) {
-				$condition_label = ! empty($condition_field->adminLabel) ? $condition_field->adminLabel : (! empty($condition_field->label) ? $condition_field->label : "Field {$condition_field_id}");
-			} else {
-				$condition_label = "Field {$condition_field_id}";
-			}
-
-			$operator = isset($rule['operator']) && isset($operator_map[$rule['operator']]) ? $operator_map[$rule['operator']] : (isset($rule['operator']) ? $rule['operator'] : '');
-			$value    = isset($rule['value']) ? $rule['value'] : '';
-
-			$action = (isset($field->conditionalLogic['actionType']) && $field->conditionalLogic['actionType'] === 'show') ? 'SHOW IF' : 'HIDE IF';
-
-			// Build condition text
-			$condition_text = $this->format_condition_text($condition_field_id, $condition_label, $rule['operator'], $operator, $value);
-
-			$lines[] = sprintf('  ╚═[%s]═> %s', $action, $condition_text);
-
-			// Add logic type indicator if there are multiple rules and not the last one
-			if ($rules_count > 1 && $index < $rules_count - 1) {
-				$lines[] = sprintf('      [%s]', strtoupper($logic_type));
-			}
-		}
-
-		return $lines;
-	}
-
-	/**
-	 * Format condition text for display
-	 *
-	 * @param int    $field_id        Condition field ID
-	 * @param string $field_label      Condition field label
-	 * @param string $operator_key     Operator key (is, isnot, etc.)
-	 * @param string $operator_label   Translated operator label
-	 * @param string $value            Condition value
-	 * @return string Formatted condition text
-	 */
-	private function format_condition_text($field_id, $field_label, $operator_key, $operator_label, $value)
-	{
-		// Handle special cases for empty/not empty
-		if ($operator_key === 'is' && empty($value)) {
-			return sprintf(
-				'[FIELD-ID-START]Field %d[FIELD-ID-END] "%s" is empty',
-				$field_id,
-				$field_label
-			);
-		}
-
-		if ($operator_key === 'isnot' && empty($value)) {
-			return sprintf(
-				'[FIELD-ID-START]Field %d[FIELD-ID-END] "%s" is not empty',
-				$field_id,
-				$field_label
-			);
-		}
-
-		// Standard condition format
-		return sprintf(
-			'[FIELD-ID-START]Field %d[FIELD-ID-END] "%s" %s %s',
-			$field_id,
-			$field_label,
-			$operator_label,
-			$value
+		return array(
+			'title' => $this->get_map_title($form),
+			'items' => array_values($items),
 		);
 	}
 
 	/**
-	 * Generate "used by" lines for a field
+	 * List every field, including those nested in a Repeater.
 	 *
-	 * @param object $field        Field object
-	 * @param array  $usage_map    Usage map
-	 * @param array  $operator_map Operator map
-	 * @return array Array of lines
+	 * @param array|null $fields Array of field objects
+	 * @return array
 	 */
-	private function generate_used_by_lines($field, $usage_map, $operator_map)
+	private function flatten_fields($fields)
 	{
-		$lines = array();
+		$list = array();
 
-		if (! isset($usage_map[$field->id]) || ! is_array($usage_map[$field->id])) {
-			return $lines;
-		}
-
-		foreach ($usage_map[$field->id] as $usage) {
-			if (! isset($usage['field_id']) || ! isset($usage['operator'])) {
+		foreach (is_array($fields) ? $fields : array() as $field) {
+			if (! is_object($field) || empty($field->id)) {
 				continue;
 			}
 
-			$operator = isset($operator_map[$usage['operator']]) ? $operator_map[$usage['operator']] : $usage['operator'];
-			$value    = isset($usage['value']) ? $usage['value'] : '';
+			$list[] = $field;
 
-			// Format condition description
-			if ($usage['operator'] === 'is' && empty($value)) {
-				$condition_desc = 'is empty';
-			} elseif ($usage['operator'] === 'isnot' && empty($value)) {
-				$condition_desc = 'is not empty';
-			} else {
-				$condition_desc = sprintf('%s %s', $operator, $value);
+			if (is_array($field->fields)) {
+				$list = array_merge($list, $this->flatten_fields($field->fields));
+			}
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Normalize a conditional logic object.
+	 *
+	 * @param mixed $logic   Conditional logic
+	 * @param bool  $is_next Whether it controls the Next button of a page
+	 * @return array|null Null when there is no active rule
+	 */
+	private function get_logic_group($logic, $is_next)
+	{
+		if (! is_array($logic) || empty($logic['rules']) || ! is_array($logic['rules']) || (isset($logic['enabled']) && ! $logic['enabled'])) {
+			return null;
+		}
+
+		$rules = array();
+
+		foreach ($logic['rules'] as $rule) {
+			if (! is_array($rule) || empty($rule['fieldId'])) {
+				continue;
 			}
 
-			$lines[] = sprintf(
-				'  └─> IS USED BY [FIELD-ID-START]Field %d[FIELD-ID-END] (condition: %s)',
-				$usage['field_id'],
-				$condition_desc
+			$rules[] = array(
+				'source'    => (string) $rule['fieldId'],
+				'condition' => $this->get_condition_text($rule),
 			);
 		}
 
-		return $lines;
+		if (! $rules) {
+			return null;
+		}
+
+		return array(
+			'isNext' => $is_next,
+			'isHide' => rgar($logic, 'actionType') === 'hide',
+			'isAny'  => rgar($logic, 'logicType') === 'any',
+			'rules'  => $rules,
+		);
+	}
+
+	/**
+	 * Describe the operator and value of a rule: "is greater than 3", "is empty".
+	 *
+	 * @param array $rule Conditional logic rule
+	 * @return string
+	 */
+	private function get_condition_text($rule)
+	{
+		$operator = rgar($rule, 'operator') ? $rule['operator'] : 'is';
+		$value    = isset($rule['value']) && is_scalar($rule['value']) ? (string) $rule['value'] : '';
+
+		// Compare with an empty string: "0" is a value like any other.
+		if ($value === '' && $operator === 'is') {
+			return __('is empty', 'gf-conditional-compass');
+		}
+
+		if ($value === '' && $operator === 'isnot') {
+			return __('is not empty', 'gf-conditional-compass');
+		}
+
+		$labels = gfcc_get_operator_labels();
+
+		return trim((isset($labels[$operator]) ? $labels[$operator] : $operator) . ' ' . $value);
+	}
+
+	/**
+	 * Get the label of what a rule relies on: a field, one of its inputs, or a special source.
+	 *
+	 * @param string     $source Rule fieldId
+	 * @param array|null $item   Map item of the field, if any
+	 * @return string
+	 */
+	private function get_source_label($source, $item)
+	{
+		if ($item) {
+			return isset($item['inputs'][$source]) ? trim($item['label'] . ' (' . $item['inputs'][$source] . ')') : $item['label'];
+		}
+
+		$special = gfcc_get_special_field_labels();
+
+		return isset($special[$source]) ? $special[$source] : $source;
+	}
+
+	/**
+	 * Get the labels of the inputs of a field, keyed by input ID.
+	 *
+	 * @param object $field Field object
+	 * @return array
+	 */
+	private function get_input_labels($field)
+	{
+		$labels = array();
+
+		foreach (is_array($field->inputs) ? $field->inputs : array() as $input) {
+			if (isset($input['id'])) {
+				$labels[(string) $input['id']] = $this->clean_label(rgar($input, 'customLabel') ? $input['customLabel'] : rgar($input, 'label'));
+			}
+		}
+
+		return $labels;
+	}
+
+	/**
+	 * Get the admin label of a field, or its label.
+	 *
+	 * @param object $field Field object
+	 * @return string
+	 */
+	private function get_field_label($field)
+	{
+		return $this->clean_label($field->adminLabel ? $field->adminLabel : $field->label);
+	}
+
+	/**
+	 * Turn a label that may hold markup into plain text on a single line.
+	 *
+	 * @param mixed $label Label
+	 * @return string
+	 */
+	private function clean_label($label)
+	{
+		return html_entity_decode(wp_strip_all_tags((string) $label, true), ENT_QUOTES, 'UTF-8');
 	}
 
 	/**
@@ -607,8 +468,7 @@ class GF_Conditional_Logic_Map
 	 */
 	private function render_map_ui($form)
 	{
-		$map_content = $this->generate_map($form);
-		$form_info   = $this->get_form_info($form);
+		$preferences = gfcc_get_preferences();
 ?>
 		<!-- Form Builder Section -->
 		<div class="gform-settings-panel">
@@ -619,25 +479,25 @@ class GF_Conditional_Logic_Map
 			<div class="gform-settings-panel__content">
 				<div class="gfcl-filters">
 					<label class="gfcl-toggle">
-						<input type="checkbox" id="gfcc-hide-field-id-badges-toggle" class="gfcl-toggle-input">
+						<input type="checkbox" id="gfcc-hide-field-id-badges-toggle" class="gfcl-toggle-input" data-gfcc-preference="hideFieldId" <?php checked($preferences['hideFieldId']); ?>>
 						<span class="gfcl-toggle-slider"></span>
 						<span class="gfcl-toggle-label"><?php esc_html_e('Hide Field ID badges', 'gf-conditional-compass'); ?></span>
 					</label>
 
 					<label class="gfcl-toggle">
-						<input type="checkbox" id="gfcc-hide-depends-deps-toggle" class="gfcl-toggle-input">
+						<input type="checkbox" id="gfcc-hide-depends-deps-toggle" class="gfcl-toggle-input" data-gfcc-preference="hideDepends" <?php checked($preferences['hideDepends']); ?>>
 						<span class="gfcl-toggle-slider"></span>
 						<span class="gfcl-toggle-label"><?php esc_html_e('Hide "Depends on" badges', 'gf-conditional-compass'); ?></span>
 					</label>
 
 					<label class="gfcl-toggle">
-						<input type="checkbox" id="gfcc-hide-used-deps-toggle" class="gfcl-toggle-input">
+						<input type="checkbox" id="gfcc-hide-used-deps-toggle" class="gfcl-toggle-input" data-gfcc-preference="hideUsed" <?php checked($preferences['hideUsed']); ?>>
 						<span class="gfcl-toggle-slider"></span>
 						<span class="gfcl-toggle-label"><?php esc_html_e('Hide "Used by" badges', 'gf-conditional-compass'); ?></span>
 					</label>
 
 					<label class="gfcl-toggle">
-						<input type="checkbox" id="gfcc-hide-copy-badge-toggle" class="gfcl-toggle-input">
+						<input type="checkbox" id="gfcc-hide-copy-badge-toggle" class="gfcl-toggle-input" data-gfcc-preference="hideCopy" <?php checked($preferences['hideCopy']); ?>>
 						<span class="gfcl-toggle-slider"></span>
 						<span class="gfcl-toggle-label"><?php esc_html_e('Hide "Copy" badges', 'gf-conditional-compass'); ?></span>
 					</label>
@@ -704,11 +564,12 @@ class GF_Conditional_Logic_Map
 
 					<textarea
 						id="gfcl-map-textarea"
-						class="gfcl-map-textarea"><?php echo esc_textarea($map_content); ?></textarea>
+						class="gfcl-map-textarea"
+						aria-label="<?php esc_attr_e('Conditional Logic Map', 'gf-conditional-compass'); ?>"></textarea>
 					<p class="gfcl-help-text">
 						<?php esc_html_e('This is a text-based map showing all conditional logic relationships in your form. Use the button above to copy the entire map to your clipboard.', 'gf-conditional-compass'); ?>
 					</p>
-					<div id="gfcl-copy-notice" class="gfcl-copy-notice" style="display: none;">
+					<div id="gfcl-copy-notice" class="gfcl-copy-notice" role="status" style="display: none;">
 						<span class="dashicons dashicons-yes-alt"></span>
 						<span class="gfcl-copy-notice-text"></span>
 					</div>

@@ -1,1603 +1,1195 @@
 /**
  * Gravity Forms Conditional Compass - Form Builder JavaScript
  *
- * Handles conditional logic badge updates and interactions in the Gravity Forms editor.
- * Displays field IDs and conditional logic dependencies with live updates and clickable badges.
+ * Displays field IDs and conditional logic badges in the Gravity Forms editor, with a visual trace
+ * and copy/paste of the rules.
+ *
+ * The badges are always computed from the live `form` object: it is read, never modified, except
+ * when the user pastes conditions.
  *
  * @package Gravity_Conditional_Compass
- * @version 1.3.3
  */
 
 (function ($) {
 	'use strict';
 
-	// Ensure translations are available
-	if (typeof gfFieldIdCondTranslations === 'undefined') {
-		console.warn('Gravity Conditional Compass: Translations not loaded');
+	var data = window.gfccEditor;
+
+	if (!data) {
+		console.warn('Gravity Forms Conditional Compass: editor data not loaded');
 		return;
 	}
 
-	// Ensure plugin URL is available
-	if (typeof gfFieldIdCondPluginUrl === 'undefined') {
-		console.warn('Gravity Conditional Compass: Plugin URL not loaded');
-		return;
+	var i18n = data.i18n;
+	var SUBMIT_ID = 'submit';
+	var REFRESH_DELAY = 150;
+
+	// Collapsed badge groups, by field ID. Kept here because Gravity Forms re-renders the fields.
+	var collapsed = {};
+	var refreshTimer = null;
+
+	/* ---------------------------------------------------------------------
+	 * Text helpers
+	 * ------------------------------------------------------------------- */
+
+	function escapeHtml(value) {
+		return String(value === null || typeof value === 'undefined' ? '' : value)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;')
+			.replace(/'/g, '&#039;');
 	}
 
 	/**
-	 * Special field labels for date/time conditions
-	 *
-	 * @type {Object<string, string>}
+	 * Labels may contain markup. DOMParser documents are inert: nothing in them loads or runs.
 	 */
-	var specialFieldLabels = {
-		'_gpcld_current_time': gfFieldIdCondTranslations.currentTime,
-		'_gpcld_current_date': gfFieldIdCondTranslations.currentDate,
-		'_gpcld_yesterday': gfFieldIdCondTranslations.yesterday,
-		'_gpcld_tomorrow': gfFieldIdCondTranslations.tomorrow,
-		'_gpcld_last_week': gfFieldIdCondTranslations.lastWeek,
-		'_gpcld_next_week': gfFieldIdCondTranslations.nextWeek,
-		'_gpcld_last_month': gfFieldIdCondTranslations.lastMonth,
-		'_gpcld_next_month': gfFieldIdCondTranslations.nextMonth,
-		'_gpcld_last_year': gfFieldIdCondTranslations.lastYear,
-		'_gpcld_next_year': gfFieldIdCondTranslations.nextYear
-	};
+	function plainText(value) {
+		var text = String(value === null || typeof value === 'undefined' ? '' : value);
 
-	/**
-	 * Cached DOM elements for better performance
-	 *
-	 * @type {Object}
-	 */
-	var $cachedElements = {
-		body: null,
-		formEditor: null
-	};
-
-	/**
-	 * Debounce timer for badge updates
-	 *
-	 * @type {number|null}
-	 */
-	var updateDebounceTimer = null;
-
-	/**
-	 * Debounce delay in milliseconds
-	 *
-	 * @type {number}
-	 */
-	var DEBOUNCE_DELAY = 150;
-	var SUBMIT_FIELD_KEY = 'submit';
-
-	/**
-	 * Normalize a field identifier so numeric IDs stay numeric and special keys remain strings.
-	 *
-	 * @param {number|string|null|undefined} fieldId Field identifier
-	 * @return {number|string|null} Normalized field identifier
-	 */
-	function normalizeFieldId(fieldId) {
-		if (fieldId === null || typeof fieldId === 'undefined' || fieldId === '') {
-			return null;
+		if (/[<&]/.test(text)) {
+			text = new DOMParser().parseFromString(text, 'text/html').body.textContent || '';
 		}
 
-		if (typeof fieldId === 'number') {
-			return fieldId;
-		}
-
-		var normalized = String(fieldId);
-
-		return /^\d+$/.test(normalized) ? parseInt(normalized, 10) : normalized;
+		return text.trim();
 	}
 
 	/**
-	 * Check if a field identifier refers to the submit button.
-	 *
-	 * @param {number|string|null} fieldId Field identifier
-	 * @return {boolean} True when this is the submit pseudo-field
+	 * Replace the first placeholder. A function is used so that "$&" in a label stays literal.
 	 */
-	function isSubmitFieldId(fieldId) {
-		return String(fieldId) === SUBMIT_FIELD_KEY;
+	function format(pattern, value) {
+		return pattern.replace(/%[sd]/, function () {
+			return value;
+		});
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Form model
+	 * ------------------------------------------------------------------- */
+
+	/**
+	 * Get the usable rules of a conditional logic object. Imported forms may hold empty ones.
+	 */
+	function getRules(logic) {
+		return (logic && Array.isArray(logic.rules) ? logic.rules : []).filter(function (rule) {
+			return rule && rule.fieldId;
+		});
+	}
+
+	function hasRules(logic) {
+		return getRules(logic).length > 0 && !('enabled' in logic && !logic.enabled);
 	}
 
 	/**
-	 * Get the submit button object from the form model.
+	 * Get the ID of the field a rule relies on: "4.3" (First name) belongs to field 4. Entry meta
+	 * and special sources such as _gpcld_current_time do not belong to a field.
 	 *
-	 * @return {Object|null} Submit button object or null
+	 * @return {string|null}
 	 */
-	function getSubmitFieldObject() {
-		if (typeof form === 'undefined' || !form || !form.button || typeof form.button !== 'object') {
-			return null;
-		}
+	function getRuleFieldId(rule) {
+		var match = /^(\d+)(?:\.\d+)?$/.exec(String(rule.fieldId));
 
-		if (typeof form.button.id === 'undefined' || form.button.id === null || form.button.id === '') {
-			form.button.id = SUBMIT_FIELD_KEY;
-		}
-
-		if (!form.button.label && !form.button.adminLabel) {
-			form.button.label = form.button.text || form.button.value || 'Submit';
-		}
-
-		return form.button;
+		return match ? match[1] : null;
 	}
 
 	/**
-	 * Get all field-like objects that can participate in conditional logic.
+	 * Index the form: every field (including those nested in a Repeater), the submit button, the
+	 * conditional logic each of them holds, and who uses whom.
 	 *
-	 * @return {Array<Object>} Form fields plus the submit button pseudo-field when available
+	 * @return {{nodes: Object, order: string[]}}
 	 */
-	function getAllConditionalLogicFields() {
-		var fields = [];
+	function buildIndex() {
+		var index = { nodes: {}, order: [] };
+		var form = window.form;
 
-		if (typeof form === 'undefined' || !form) {
-			return fields;
+		function add(node) {
+			node.usedBy = []; // IDs of the fields that rely on this one
+			node.usages = []; // The same, by kind of logic: a page and its Next button are two usages
+			index.nodes[node.id] = node;
+			index.order.push(node.id);
 		}
 
-		if (Array.isArray(form.fields)) {
-			fields = form.fields.slice();
-		}
-
-		var submitField = getSubmitFieldObject();
-		if (submitField) {
-			fields.push(submitField);
-		}
-
-		return fields;
-	}
-
-	/**
-	 * Get the DOM selector for a field in the form editor canvas.
-	 *
-	 * @param {number|string|null} fieldId Field identifier
-	 * @return {string} jQuery selector for the editor field element
-	 */
-	function getFieldDomSelector(fieldId) {
-		return isSubmitFieldId(fieldId) ? '#field_submit' : '#field_' + fieldId;
-	}
-
-	/**
-	 * Ensure the submit button has a badge container in the editor DOM.
-	 *
-	 * @return {void}
-	 */
-	function ensureSubmitBadgeContainer() {
-		var $submitField = $('#field_submit');
-		if (!$submitField.length) {
-			return;
-		}
-
-		var $wrapper = $submitField.children('.gfield-admin-wrapper').first();
-		if (!$wrapper.length) {
-			$wrapper = $submitField;
-		}
-		$wrapper.addClass('gfcc-has-badge-row');
-
-		var $badges = $submitField.find('.gfcc-field-badges[data-field-id="' + SUBMIT_FIELD_KEY + '"]').first();
-		if ($badges.length) {
-			$badges = $badges.detach();
-		} else {
-			$badges = $('<div class="gfcc-field-badges gfcc-field-badges-row gfcc-field-badges-submit" data-field-id="' + SUBMIT_FIELD_KEY + '"><span class="gfcc-inline-field-id">SUBMIT</span></div>');
-		}
-
-		$badges.addClass('gfcc-field-badges-row gfcc-field-badges-submit');
-
-		var $anchor = $wrapper
-			.children()
-			.not('.gfield-admin-icons, .gfield-compact-icons, .gfcc-field-badges-submit')
-			.first();
-
-		if ($anchor.length) {
-			$badges.insertBefore($anchor);
-		} else {
-			$wrapper.prepend($badges);
-		}
-	}
-
-	/**
-	 * Safely get field by ID
-	 *
-	 * @param {number} fieldId Field ID
-	 * @return {Object|null} Field object or null
-	 */
-	function safelyGetFieldById(fieldId) {
-		fieldId = normalizeFieldId(fieldId);
-
-		if (fieldId === null) {
-			return null;
-		}
-
-		if (isSubmitFieldId(fieldId)) {
-			return getSubmitFieldObject();
-		}
-
-		if (typeof GetFieldById === 'function') {
-			return GetFieldById(fieldId);
-		}
-		return null;
-	}
-
-	/**
-	 * Get display label for a field
-	 *
-	 * @param {number|string} fieldId Field ID or special field identifier
-	 * @return {string} Display label for the field
-	 */
-	function getFieldDisplayLabel(fieldId) {
-		fieldId = normalizeFieldId(fieldId);
-
-		if (isSubmitFieldId(fieldId)) {
-			var submitField = getSubmitFieldObject();
-			return submitField
-				? (submitField.adminLabel || submitField.label || submitField.text || submitField.value || 'Submit')
-				: 'Submit';
-		}
-
-		// Check for special field labels first
-		if (typeof fieldId === 'string' && specialFieldLabels[fieldId]) {
-			return specialFieldLabels[fieldId];
-		}
-
-		// Ensure form object exists
-		if (typeof form === 'undefined' || !form) {
-			return gfFieldIdCondTranslations.field + ' ' + fieldId;
-		}
-
-		// Get field from form
-		var field = safelyGetFieldById(fieldId);
-		if (field && (field.adminLabel || field.label)) {
-			return field.adminLabel || field.label;
-		}
-
-		return gfFieldIdCondTranslations.field + ' ' + fieldId;
-	}
-
-	/**
-	 * Open conditional logic settings for a field
-	 *
-	 * @param {number} fieldId Field ID to open settings for
-	 * @return {void}
-	 */
-	function openConditionalLogicSettings(fieldId) {
-		fieldId = normalizeFieldId(fieldId);
-
-		if (fieldId === null) {
-			return;
-		}
-
-		var field = safelyGetFieldById(fieldId);
-		if (!field && !isSubmitFieldId(fieldId)) {
-			return;
-		}
-
-		var $field = $(getFieldDomSelector(fieldId));
-		if (!$field.length) {
-			return;
-		}
-
-		// Trigger field click to open settings
-		$field.trigger('click');
-
-		// Wait for panel to open, then open conditional logic accordion
-		setTimeout(function () {
-			var $condLogicButton = $('.conditional_logic_accordion__toggle_button');
-			if (!$condLogicButton.length) {
-				return;
-			}
-
-			var $accordion = $condLogicButton.closest('.conditional_logic_accordion');
-			var isOpen = $accordion && $accordion.hasClass('conditional_logic_accordion--open');
-
-			if (!isOpen) {
-				$condLogicButton[0].click();
-			}
-
-			// Scroll into view after opening
-			setTimeout(function () {
-				if ($condLogicButton[0] && $condLogicButton[0].scrollIntoView) {
-					$condLogicButton[0].scrollIntoView({
-						behavior: 'smooth',
-						block: 'nearest'
-					});
-				}
-			}, 100);
-		}, 300);
-	}
-
-	/**
-	 * Update "IS USED BY" badges (condition TO badges)
-	 *
-	 * Shows which fields use this field in their conditional logic.
-	 *
-	 * @return {void}
-	 */
-	function updateConditionToBadges() {
-		var allFields = getAllConditionalLogicFields();
-
-		if (!allFields.length) {
-			return;
-		}
-
-		// Remove existing badges
-		$('.gfcc-cond-to-separator, .gfcc-cond-to-field-id').remove();
-
-		// Build usage map: which fields use which other fields
-		var fieldUsageMap = {};
-
-		allFields.forEach(function (field) {
-			if (!field || !field.conditionalLogic || !field.conditionalLogic.rules) {
-				return;
-			}
-
-			if (!Array.isArray(field.conditionalLogic.rules) || field.conditionalLogic.rules.length === 0) {
-				return;
-			}
-
-			field.conditionalLogic.rules.forEach(function (rule) {
-				if (!rule || !rule.fieldId) {
+		function addFields(fields, isNested) {
+			(fields || []).forEach(function (field) {
+				if (!field || !field.id) {
 					return;
 				}
 
-				var condFieldId = rule.fieldId;
+				var node = { id: String(field.id), object: field, isNested: isNested, groups: [] };
 
-				// Skip special fields
-				if (typeof condFieldId === 'string' && condFieldId.startsWith('_gpcld')) {
-					return;
+				if (hasRules(field.conditionalLogic)) {
+					node.groups.push({ kind: field.type === 'page' ? 'page' : 'field', logic: field.conditionalLogic });
 				}
 
-				// Initialize array if needed
-				if (!fieldUsageMap[condFieldId]) {
-					fieldUsageMap[condFieldId] = [];
+				if (field.type === 'page' && field.nextButton && hasRules(field.nextButton.conditionalLogic)) {
+					node.groups.push({ kind: 'next', logic: field.nextButton.conditionalLogic });
 				}
 
-				// Add field ID if not already present
-				if (fieldUsageMap[condFieldId].indexOf(field.id) === -1) {
-					fieldUsageMap[condFieldId].push(field.id);
+				add(node);
+
+				if (Array.isArray(field.fields)) {
+					addFields(field.fields, true);
 				}
 			});
-		});
-
-		// Create badges for each field that is used
-		Object.keys(fieldUsageMap).forEach(function (usedFieldId) {
-			var $container = $('.gfcc-field-badges[data-field-id="' + usedFieldId + '"]');
-			if (!$container.length) {
-				return;
-			}
-
-			var usingFieldIds = fieldUsageMap[usedFieldId];
-			var isCollapsed = $container.data('cond-to-collapsed') === true;
-
-			// Create separator icon
-			var separator = $('<span></span>')
-				.addClass('gfcc-cond-to-separator')
-				.attr('title', gfFieldIdCondTranslations.usedInConditionalLogic)
-				.attr('data-field-id', usedFieldId)
-				.attr('role', 'button')
-				.attr('tabindex', '0')
-				.html('<img src="' + gfFieldIdCondPluginUrl + 'randomize.png" style="width:15px;height:15px;display:block;transform:scaleX(-1);" alt="←" />');
-
-			if (isCollapsed) {
-				separator.addClass('collapsed');
-			}
-
-			$container.append(separator);
-
-			// Create badges for each field that uses this field
-			usingFieldIds.forEach(function (usingFieldId) {
-				var usingField = safelyGetFieldById(usingFieldId);
-				var fieldLabel = usingField
-					? (usingField.adminLabel || usingField.label || 'Field ' + usingFieldId)
-					: 'Field ' + usingFieldId;
-
-				var tooltip = gfFieldIdCondTranslations.usedAsConditionIn + ': ' + fieldLabel;
-				var badgeText = isSubmitFieldId(usingFieldId) ? 'COND: SUBMIT' : 'COND: ' + usingFieldId;
-
-				var badge = $('<span></span>')
-					.addClass('gfcc-cond-to-field-id')
-					.attr('data-tooltip', tooltip)
-					.attr('data-target-field-id', usingFieldId)
-					.attr('role', 'button')
-					.attr('tabindex', '0')
-					.text(badgeText);
-
-				if (isCollapsed) {
-					badge.hide();
-				}
-
-				$container.append(badge);
-			});
-		});
-
-		// Bind click handlers for separators
-		$('.gfcc-cond-to-separator').off('click keypress').on('click keypress', function (e) {
-			if (e.type === 'keypress' && e.which !== 13 && e.which !== 32) {
-				return;
-			}
-
-			e.preventDefault();
-			e.stopPropagation();
-
-			var $separator = $(this);
-			var $container = $separator.closest('.gfcc-field-badges');
-			var $badges = $container.find('.gfcc-cond-to-field-id');
-
-			$badges.toggle();
-			$separator.toggleClass('collapsed');
-
-			var isCollapsed = $separator.hasClass('collapsed');
-			$container.data('cond-to-collapsed', isCollapsed);
-		});
-
-		// Bind click handlers for badges
-		$('.gfcc-cond-to-field-id').off('click keypress').on('click keypress', function (e) {
-			if (e.type === 'keypress' && e.which !== 13 && e.which !== 32) {
-				return;
-			}
-
-			e.preventDefault();
-			e.stopPropagation();
-
-			var targetFieldId = normalizeFieldId($(this).attr('data-target-field-id'));
-			if (targetFieldId !== null) {
-				openConditionalLogicSettings(targetFieldId);
-			}
-		});
-	}
-
-	/**
-	 * Update "DEPENDS ON" badges (condition FROM badges)
-	 *
-	 * Shows which fields this field depends on in its conditional logic.
-	 *
-	 * @param {number|null} specificFieldId Optional field ID to update only that field
-	 * @return {void}
-	 */
-	function updateConditionalBadges(specificFieldId) {
-		if (typeof form === 'undefined' || !form) {
-			return;
 		}
 
-		ensureSubmitBadgeContainer();
+		if (!form) {
+			return index;
+		}
 
-		var selector = (typeof specificFieldId !== 'undefined' && specificFieldId !== null)
-			? '.gfcc-field-badges[data-field-id="' + specificFieldId + '"]'
-			: '.gfcc-field-badges';
+		addFields(form.fields, false);
 
-		$(selector).each(function () {
-			var $container = $(this);
-			$container.closest('.gfield-admin-wrapper').addClass('gfcc-has-badge-row');
-			var fieldId = normalizeFieldId($container.attr('data-field-id'));
+		if (form.button) {
+			add({
+				id: SUBMIT_ID,
+				object: form.button,
+				isNested: false,
+				groups: hasRules(form.button.conditionalLogic) ? [{ kind: 'submit', logic: form.button.conditionalLogic }] : []
+			});
+		}
 
-			if (fieldId === null) {
-				return;
-			}
+		index.order.forEach(function (id) {
+			index.nodes[id].groups.forEach(function (group) {
+				getRules(group.logic).forEach(function (rule) {
+					var used = index.nodes[getRuleFieldId(rule)];
 
-			var field = safelyGetFieldById(fieldId);
-			if (!field) {
-				return;
-			}
-
-			var isCondFromCollapsed = $container.data('cond-from-collapsed') === true;
-
-			// Remove existing conditional badges (keep the first field ID badge)
-			$container.find('.gfcc-cond-field-id, .gfcc-cond-separator, .gfcc-copy-conditions-btn, .gfcc-inline-field-id:not(:first)').remove();
-
-			// Mark the ID badge as clickable or not based on whether this field is used in conditional logic
-			var $idBadge = $container.find('.gfcc-inline-field-id:first');
-			if ($idBadge.length) {
-				$idBadge.toggleClass('not-traceable', !isFieldUsedInConditionalLogic(fieldId));
-			}
-
-			// Check if field has conditional logic
-			if (field.conditionalLogic && field.conditionalLogic.rules && field.conditionalLogic.rules.length > 0) {
-				var rules = field.conditionalLogic.rules;
-				var logicType = field.conditionalLogic.logicType || 'all';
-				var actionType = field.conditionalLogic.actionType || 'show';
-
-				var currentFieldLabel = getFieldDisplayLabel(fieldId) || gfFieldIdCondTranslations.thisField;
-				var actionText = actionType === 'hide'
-					? gfFieldIdCondTranslations.willBeHiddenIf
-					: gfFieldIdCondTranslations.willBeDisplayedIf;
-
-				// Create separator icon
-				var separator = $('<span></span>')
-					.addClass('gfcc-cond-separator')
-					.attr('title', gfFieldIdCondTranslations.hasConditionalLogic)
-					.attr('data-field-id', fieldId)
-					.attr('role', 'button')
-					.attr('tabindex', '0')
-					.html('<img src="' + gfFieldIdCondPluginUrl + 'randomize.png" style="width:15px;height:15px;display:block;" alt="→" />');
-
-				if (isCondFromCollapsed) {
-					separator.addClass('collapsed');
-				}
-
-				$container.append(separator);
-
-				// Operator translation map
-				var operatorMap = {
-					'is': gfFieldIdCondTranslations.operators.is,
-					'isnot': gfFieldIdCondTranslations.operators.isnot,
-					'>': gfFieldIdCondTranslations.operators.greaterThan,
-					'<': gfFieldIdCondTranslations.operators.lessThan,
-					'>=': gfFieldIdCondTranslations.operators.greaterThanOrEqual,
-					'<=': gfFieldIdCondTranslations.operators.lessThanOrEqual,
-					'contains': gfFieldIdCondTranslations.operators.contains,
-					'starts_with': gfFieldIdCondTranslations.operators.startsWith,
-					'ends_with': gfFieldIdCondTranslations.operators.endsWith,
-					'greater_than': gfFieldIdCondTranslations.operators.greaterThan,
-					'less_than': gfFieldIdCondTranslations.operators.lessThan,
-					'is_in': gfFieldIdCondTranslations.operators.isIn,
-					'is_not_in': gfFieldIdCondTranslations.operators.isNotIn
-				};
-
-				// Determine badge class based on logic type
-				var badgeClass = 'gfcc-cond-field-id';
-				if (logicType.toLowerCase() === 'any') {
-					badgeClass += ' gfcc-cond-field-id-any';
-				}
-
-				// Create badges for each rule
-				rules.forEach(function (rule) {
-					if (!rule || !rule.fieldId) {
+					if (!used) {
 						return;
 					}
 
-					var condFieldId = rule.fieldId;
-					var operator = rule.operator || 'is';
-					var value = rule.value;
-
-					var fieldLabel = getFieldDisplayLabel(condFieldId);
-					var operatorDisplay = operatorMap[operator] || operator;
-
-					// Build tooltip text
-					var tooltip = currentFieldLabel + ' ' + actionText + ' ' + fieldLabel + ' ' + operatorDisplay;
-
-					// Handle empty/not empty conditions
-					if (typeof value === 'undefined' || value === null || value === '') {
-						if (operator === 'is') {
-							tooltip = currentFieldLabel + ' ' + actionText + ' ' + fieldLabel + ' ' + gfFieldIdCondTranslations.isEmpty;
-						} else if (operator === 'isnot') {
-							tooltip = currentFieldLabel + ' ' + actionText + ' ' + fieldLabel + ' ' + gfFieldIdCondTranslations.isNotEmpty;
-						}
-					} else {
-						// Escape value for HTML display
-						var $tempDiv = $('<div/>');
-						$tempDiv.text(value);
-						tooltip += ' ' + $tempDiv.html();
+					if (used.usedBy.indexOf(id) === -1) {
+						used.usedBy.push(id);
 					}
 
-					var badgeText = 'COND: ' + condFieldId;
-
-					var badge = $('<span></span>')
-						.addClass(badgeClass)
-						.attr('data-tooltip', tooltip)
-						.attr('data-field-id', fieldId)
-						.attr('role', 'button')
-						.attr('tabindex', '0')
-						.text(badgeText);
-
-					if (isCondFromCollapsed) {
-						badge.hide();
+					if (!used.usages.some(function (usage) {
+						return usage.id === id && usage.kind === group.kind;
+					})) {
+						used.usages.push({ id: id, kind: group.kind });
 					}
-
-					$container.append(badge);
 				});
+			});
+		});
 
-				// Add logic type indicator if multiple rules
-				if (rules.length > 1) {
-					var logicTypeDisplay = logicType.toUpperCase();
-					var logicTypeTooltip = logicType === 'all'
-						? gfFieldIdCondTranslations.allConditionsMustBeMet
-						: gfFieldIdCondTranslations.anyConditionCanBeMet;
-					var logicTypeClass = 'gfcc-inline-field-id gfcc-logic-type-' + logicType.toLowerCase();
+		return index;
+	}
 
-					var logicBadge = $('<span></span>')
-						.addClass(logicTypeClass)
-						.attr('data-tooltip', logicTypeTooltip)
-						.attr('role', 'button')
-						.attr('tabindex', '0')
-						.text(logicTypeDisplay);
+	function getNodeLabel(node) {
+		if (node.id === SUBMIT_ID) {
+			return plainText(node.object.text) || i18n.submitButton;
+		}
 
-					if (isCondFromCollapsed) {
-						logicBadge.hide();
+		return plainText(node.object.adminLabel) ||
+			plainText(node.object.label) ||
+			(node.object.type === 'page' ? i18n.pageBreak : i18n.field) + ' ' + node.id;
+	}
+
+	/**
+	 * Get the label of the field, input, entry meta or special source a rule relies on.
+	 */
+	function getRuleSourceLabel(index, rule) {
+		var source = String(rule.fieldId);
+		var node = index.nodes[getRuleFieldId(rule)];
+
+		if (node) {
+			var label = getNodeLabel(node);
+
+			(Array.isArray(node.object.inputs) ? node.object.inputs : []).some(function (input) {
+				if (input && String(input.id) === source && source !== node.id) {
+					label += ' (' + (plainText(input.customLabel) || plainText(input.label)) + ')';
+					return true;
+				}
+				return false;
+			});
+
+			return label;
+		}
+
+		if (data.specialFields[source]) {
+			return data.specialFields[source];
+		}
+
+		if (window.entry_meta && window.entry_meta[source] && window.entry_meta[source].label) {
+			return plainText(window.entry_meta[source].label);
+		}
+
+		return i18n.field + ' ' + source;
+	}
+
+	/**
+	 * Split a rule condition into its operator and value: "is greater than" + "3", or "is empty".
+	 */
+	function getRuleCondition(rule) {
+		var operator = rule.operator || 'is';
+		var isEmpty = rule.value === '' || rule.value === null || typeof rule.value === 'undefined';
+
+		if (isEmpty && operator === 'is') {
+			return { operator: i18n.isEmpty, value: '' };
+		}
+
+		if (isEmpty && operator === 'isnot') {
+			return { operator: i18n.isNotEmpty, value: '' };
+		}
+
+		return { operator: data.operators[operator] || operator, value: isEmpty ? '' : String(rule.value) };
+	}
+
+	function getRuleText(index, rule) {
+		var condition = getRuleCondition(rule);
+
+		return getRuleSourceLabel(index, rule) + ' ' + condition.operator + (condition.value === '' ? '' : ' ' + condition.value);
+	}
+
+	function getActionText(logic) {
+		return logic.actionType === 'hide' ? i18n.willBeHiddenIf : i18n.willBeDisplayedIf;
+	}
+
+	function isAnyLogic(logic) {
+		return String(logic.logicType).toLowerCase() === 'any';
+	}
+
+	function getConnector(logic) {
+		return isAnyLogic(logic) ? i18n.orConnector : i18n.andConnector;
+	}
+
+	/**
+	 * Name of what a logic shows or hides: the field itself, or the Next button of a page.
+	 */
+	function getTargetLabel(node, kind) {
+		var label = getNodeLabel(node);
+
+		return kind === 'next' ? format(i18n.nextButtonOf, label) : label;
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Badges
+	 * ------------------------------------------------------------------- */
+
+	function getFieldElement(id) {
+		return document.getElementById('field_' + id);
+	}
+
+	/**
+	 * Get the badge container of a field, creating it when its markup has no label to hang it on.
+	 *
+	 * @return {Element|null}
+	 */
+	function getBadgeContainer(id) {
+		var fieldElement = getFieldElement(id);
+
+		if (!fieldElement) {
+			return null;
+		}
+
+		var container = fieldElement.querySelector('.gfcc-field-badges[data-field-id="' + id + '"]');
+		var wrapper = fieldElement.querySelector('.gfield-admin-wrapper') || fieldElement;
+
+		if (!container) {
+			container = document.createElement('div');
+			// gform-theme__disable keeps the reset stylesheet of the Gravity Forms themes away from the badges.
+			container.className = 'gfcc-field-badges gfcc-field-badges-row gform-theme__disable' + (id === SUBMIT_ID ? ' gfcc-field-badges-submit' : '');
+			container.setAttribute('data-field-id', id);
+
+			var anchor = Array.prototype.filter.call(wrapper.children, function (child) {
+				return !child.matches('.gfield-admin-icons, .gfield-compact-icons');
+			})[0];
+
+			wrapper.insertBefore(container, anchor || null);
+		}
+
+		wrapper.classList.add('gfcc-has-badge-row');
+
+		return container;
+	}
+
+	/**
+	 * Build the markup of one badge.
+	 *
+	 * @param {string}  className  CSS classes
+	 * @param {string}  html       Content, already escaped
+	 * @param {Object}  attributes Attribute values, not escaped
+	 * @param {boolean} isHidden   True inside a collapsed group
+	 */
+	function badgeHtml(className, html, attributes, isHidden) {
+		var markup = '<span class="' + className + '"';
+
+		Object.keys(attributes).forEach(function (name) {
+			markup += ' ' + name + '="' + escapeHtml(attributes[name]) + '"';
+		});
+
+		return markup + (isHidden ? ' style="display:none"' : '') + '>' + html + '</span>';
+	}
+
+	/**
+	 * "COND: 3". The prefix has its own element so that the Compact View can do without it.
+	 */
+	function conditionTextHtml(idText) {
+		var parts = i18n.badgeCond.split('%s');
+
+		return '<span class="gfcc-badge-prefix">' + escapeHtml(parts[0]) + '</span>' + escapeHtml(idText + (parts[1] || ''));
+	}
+
+	function buttonAttributes(attributes) {
+		attributes.role = 'button';
+		attributes.tabindex = '0';
+		return attributes;
+	}
+
+	function separatorHtml(className, title, isCollapsed, isMirrored) {
+		return badgeHtml(
+			className + (isCollapsed ? ' collapsed' : ''),
+			'<img src="' + escapeHtml(data.iconUrl) + '" style="width:15px;height:15px;display:block;' + (isMirrored ? 'transform:scaleX(-1);' : '') + '" alt="" />',
+			buttonAttributes({ title: title, 'aria-label': title, 'aria-expanded': isCollapsed ? 'false' : 'true' })
+		);
+	}
+
+	function getBadgesHtml(index, node) {
+		var state = collapsed[node.id] || {};
+		var isTraceable = node.usedBy.length > 0 || node.groups.length > 0;
+		var idText = node.id === SUBMIT_ID ? i18n.badgeSubmit : format(i18n.badgeId, node.id);
+		var html = badgeHtml(
+			'gfcc-inline-field-id' + (isTraceable ? '' : ' not-traceable'),
+			escapeHtml(idText),
+			isTraceable ? buttonAttributes({ title: i18n.traceField }) : {}
+		);
+
+		// An arrow stays on the line of the first badge it introduces.
+		function withArrow(arrowHtml, badges) {
+			return badges.length ? '<span class="gfcc-badge-lead">' + arrowHtml + badges[0] + '</span>' + badges.slice(1).join('') : '';
+		}
+
+		// "Depends on" badges
+		var dependsOn = [];
+
+		node.groups.forEach(function (group) {
+			var isAny = isAnyLogic(group.logic);
+			var label = getTargetLabel(node, group.kind);
+			var rules = getRules(group.logic);
+
+			if (group.kind === 'next') {
+				dependsOn.push(badgeHtml('gfcc-inline-field-id gfcc-logic-type-next', escapeHtml(i18n.badgeNext), { 'data-tooltip': label }, state.from));
+			}
+
+			rules.forEach(function (rule) {
+				var tooltip = label + ' ' + getActionText(group.logic) + ' ' + getRuleText(index, rule);
+
+				dependsOn.push(badgeHtml(
+					'gfcc-cond-field-id' + (isAny ? ' gfcc-cond-field-id-any' : ''),
+					conditionTextHtml(data.specialFields[rule.fieldId] || String(rule.fieldId)),
+					buttonAttributes({ 'data-tooltip': tooltip, 'aria-label': tooltip, 'data-target-field-id': node.id, 'data-kind': group.kind }),
+					state.from
+				));
+			});
+
+			if (rules.length > 1) {
+				dependsOn.push(badgeHtml(
+					'gfcc-inline-field-id gfcc-logic-type-' + (isAny ? 'any' : 'all'),
+					escapeHtml(isAny ? i18n.badgeAny : i18n.badgeAll),
+					{ 'data-tooltip': isAny ? i18n.anyConditionCanBeMet : i18n.allConditionsMustBeMet },
+					state.from
+				));
+			}
+
+			if (group.kind !== 'next') {
+				dependsOn.push(badgeHtml(
+					'gfcc-copy-conditions-btn',
+					escapeHtml(i18n.badgeCopy),
+					buttonAttributes({ title: i18n.copyConditions, 'aria-label': i18n.copyConditions, 'data-field-id': node.id }),
+					state.from
+				));
+			}
+		});
+
+		// "Used by" badges
+		var usedBy = node.usages.map(function (usage) {
+			var tooltip = i18n.usedAsConditionIn + ': ' + getTargetLabel(index.nodes[usage.id], usage.kind);
+			var usageText = (usage.id === SUBMIT_ID ? i18n.badgeSubmit : usage.id) + (usage.kind === 'next' ? ' (' + i18n.badgeNext + ')' : '');
+
+			return badgeHtml(
+				'gfcc-cond-to-field-id',
+				conditionTextHtml(usageText),
+				buttonAttributes({ 'data-tooltip': tooltip, 'aria-label': tooltip, 'data-target-field-id': usage.id, 'data-kind': usage.kind }),
+				state.to
+			);
+		});
+
+		return html +
+			withArrow(separatorHtml('gfcc-cond-separator', i18n.hasConditionalLogic, state.from, false), dependsOn) +
+			withArrow(separatorHtml('gfcc-cond-to-separator', i18n.usedInConditionalLogic, state.to, true), usedBy);
+	}
+
+	/**
+	 * Refresh the badges of every field. Only the containers whose content changed are touched.
+	 */
+	function refreshBadges() {
+		var index = buildIndex();
+
+		index.order.forEach(function (id) {
+			try {
+				var container = getBadgeContainer(id);
+				var html = container && getBadgesHtml(index, index.nodes[id]);
+
+				if (container && container.gfccHtml !== html) {
+					var focused = Array.prototype.indexOf.call(container.querySelectorAll('[role="button"]'), document.activeElement);
+
+					container.innerHTML = html;
+					container.gfccHtml = html;
+
+					if (focused > -1) {
+						var badge = container.querySelectorAll('[role="button"]')[focused];
+
+						if (badge) {
+							badge.focus();
+						}
 					}
-
-					$container.append(logicBadge);
 				}
-				// Add Copy badge for fields with conditions (use <span> to avoid GF admin button CSS)
-				var copyBtn = $('<span></span>')
-					.addClass('gfcc-copy-conditions-btn')
-					.attr('title', gfFieldIdCondTranslations.copyConditions)
-					.attr('data-field-id', fieldId)
-					.attr('role', 'button')
-					.attr('tabindex', '0')
-					.text('COPY');
-
-				if (isCondFromCollapsed) {
-					copyBtn.hide();
-				}
-
-				$container.append(copyBtn);
-			}
-		});
-
-		// Update "IS USED BY" badges
-		updateConditionToBadges();
-
-		// Bind click handlers for separators
-		$('.gfcc-cond-separator').off('click keypress').on('click keypress', function (e) {
-			if (e.type === 'keypress' && e.which !== 13 && e.which !== 32) {
-				return;
-			}
-
-			e.preventDefault();
-			e.stopPropagation();
-
-			var $separator = $(this);
-			var $container = $separator.closest('.gfcc-field-badges');
-			var $badges = $container.find('.gfcc-cond-field-id, .gfcc-logic-type-all, .gfcc-logic-type-any');
-
-			$badges.toggle();
-			$separator.toggleClass('collapsed');
-
-			var isCollapsed = $separator.hasClass('collapsed');
-			$container.data('cond-from-collapsed', isCollapsed);
-		});
-
-		// Bind click handlers for badges
-		$('.gfcc-cond-field-id').off('click keypress').on('click keypress', function (e) {
-			if (e.type === 'keypress' && e.which !== 13 && e.which !== 32) {
-				return;
-			}
-
-			e.preventDefault();
-			e.stopPropagation();
-
-			var fieldId = normalizeFieldId($(this).attr('data-field-id'));
-			if (fieldId !== null) {
-				openConditionalLogicSettings(fieldId);
+			} catch (error) {
+				// One malformed field must not cost the others their badges.
+				console.error('Gravity Forms Conditional Compass: field ' + id, error);
 			}
 		});
 	}
 
-	/**
-	 * Debounced version of updateConditionalBadges
-	 *
-	 * Prevents excessive updates during rapid changes.
-	 *
-	 * @param {number|null} specificFieldId Optional field ID to update only that field
-	 * @return {void}
-	 */
-	function debouncedUpdateConditionalBadges(specificFieldId) {
-		// Clear existing timer
-		if (updateDebounceTimer !== null) {
-			clearTimeout(updateDebounceTimer);
-		}
+	function scheduleRefresh() {
+		clearTimeout(refreshTimer);
+		refreshTimer = setTimeout(refreshBadges, REFRESH_DELAY);
+	}
 
-		// Set new timer
-		updateDebounceTimer = setTimeout(function () {
-			updateConditionalBadges(specificFieldId);
-			updateDebounceTimer = null;
-		}, DEBOUNCE_DELAY);
+	/* ---------------------------------------------------------------------
+	 * Conditional logic settings
+	 * ------------------------------------------------------------------- */
+
+	/**
+	 * Get the active Gravity Forms conditional logic flyouts.
+	 */
+	function getLogicFlyouts() {
+		return (window.GF_CONDITIONAL_INSTANCES_COLLECTION || []).filter(function (flyout) {
+			return flyout && !flyout.deactivated;
+		});
 	}
 
 	/**
-	 * [LEGACY] initGlobalFieldIdToggle — replaced by Editor Flyout integration.
-	 * Kept as no-op for safety.
+	 * Close the open Gravity Forms flyouts. They trap the focus, and their keyboard handlers would
+	 * outlive them if they were merely hidden.
 	 */
-	function initGlobalFieldIdToggle() {
-		return;
+	function closeLogicFlyouts() {
+		getLogicFlyouts().forEach(function (flyout) {
+			if (flyout.visible && flyout.hideFlyout && flyout.removeFocusFromFlyout) {
+				flyout.hideFlyout();
+				flyout.visible = false;
+				flyout.removeFocusFromFlyout();
+			}
+		});
 	}
 
+	var settingsTimer = null;
+
 	/**
-	 * Initialize integration with Gravity Forms Editor Flyout
+	 * Select a field and open its conditional logic flyout.
 	 *
-	 * Reads server-injected config, applies initial body classes, and waits
-	 * for GF's dialog content to be in the DOM to inject our toggles.
+	 * @param {string} id   Field ID
+	 * @param {string} kind field, page, next or submit
 	 */
-	function initEditorFlyoutIntegration() {
-		// Read config from GF admin config object (localized as gform_admin_config)
-		var config = null;
+	function openConditionalLogicSettings(id, kind) {
+		var fieldElement = getFieldElement(id);
 
-		if (window.gform_admin_config &&
-			window.gform_admin_config.components &&
-			window.gform_admin_config.components.editor_button &&
-			window.gform_admin_config.components.editor_button.conditionalCompass) {
-			config = window.gform_admin_config.components.editor_button.conditionalCompass;
-		}
-
-		if (!config) {
-			console.debug('[GFCC] Editor flyout config not found — skipping flyout integration.');
+		if (!fieldElement) {
 			return;
 		}
 
-		var i18n = config.i18n;
-		var $body = $('body');
+		closeLogicFlyouts();
 
-		// Apply initial state from server
-		$body.toggleClass('gfcc-hide-field-id-badges', !!config.gfccHideFieldId);
-		$body.toggleClass('gfcc-hide-cond-used', !!config.gfccHideUsed);
-		$body.toggleClass('gfcc-hide-cond-depends', !!config.gfccHideDepends);
-		$body.toggleClass('gfcc-hide-copy-badge', !!config.gfccHideCopy);
+		// Setting that holds the "Configure" button, and flyout it opens.
+		var target = {
+			field: ['.conditional_logic_field_setting', '#conditional_logic_flyout_container'],
+			page: ['.conditional_logic_page_setting', '#conditional_logic_flyout_container'],
+			next: ['.conditional_logic_nextbutton_setting', '#conditional_logic_next_button_flyout_container'],
+			submit: ['.conditional_logic_submit_setting', '#conditional_logic_submit_flyout_container']
+		}[kind];
 
-		// Poll for [data-js="gform-dialog-content"] — GF's editor-button
-		// JS loads asynchronously as webpack chunk 957
+		$(fieldElement).trigger('click');
+
+		// The settings panel is rendered asynchronously: wait for the button of this very field.
 		var attempts = 0;
-		var maxAttempts = 50;
-		var pollInterval = setInterval(function () {
-			attempts++;
-			var dialogContent = document.querySelector('[data-js="gform-dialog-content"]');
 
-			if (dialogContent) {
-				clearInterval(pollInterval);
-				if (!dialogContent.querySelector('.gfcc-flyout-separator')) {
-					injectFlyoutToggles(dialogContent, config, i18n);
-				}
-			} else if (attempts >= maxAttempts) {
-				clearInterval(pollInterval);
-				console.warn('[GFCC] Dialog content [data-js="gform-dialog-content"] not found after ' + maxAttempts + ' attempts.');
+		clearInterval(settingsTimer);
+		settingsTimer = setInterval(function () {
+			var button = document.querySelector(target[0] + ' .conditional_logic_accordion__toggle_button');
+			var isReady = button && button.offsetParent !== null;
+
+			if (!isReady && ++attempts < 20) {
+				return;
 			}
-		}, 200);
 
-		// Listen for live toggle updates to sync body classes
-		$(document).on('gfcc_setting_changed', function (e, setting, value) {
-			if (setting === 'gfcc_hide_field_id_badges') { config.gfccHideFieldId = value; $body.toggleClass('gfcc-hide-field-id-badges', value); }
-			if (setting === 'gfcc_hide_used_deps') { config.gfccHideUsed = value; $body.toggleClass('gfcc-hide-cond-used', value); }
-			if (setting === 'gfcc_hide_depends_deps') { config.gfccHideDepends = value; $body.toggleClass('gfcc-hide-cond-depends', value); }
-			if (setting === 'gfcc_hide_copy_badge') { config.gfccHideCopy = value; $body.toggleClass('gfcc-hide-copy-badge', value); }
-		});
-	}
+			clearInterval(settingsTimer);
 
-	/**
-	 * Inject Conditional Compass toggles into the Editor Preferences dialog
-	 *
-	 * Uses GF's own Toggle component (gform.components.admin.html.elements.Toggle)
-	 * to create toggles that match native "Compact View" / "Show Field IDs" exactly.
-	 *
-	 * @param {Element} dialogContent  The [data-js="gform-dialog-content"] element
-	 * @param {Object}  config         The server-injected config object
-	 * @param {Object}  i18n           Translation strings
-	 */
-	function injectFlyoutToggles(dialogContent, config, i18n) {
-		// Get GF's Toggle component
-		var GFToggle = window.gform &&
-			window.gform.components &&
-			window.gform.components.admin &&
-			window.gform.components.admin.html &&
-			window.gform.components.admin.html.elements &&
-			window.gform.components.admin.html.elements.Toggle;
-
-		if (!GFToggle) {
-			console.warn('[GFCC] GF Toggle component not available — cannot render flyout toggles.');
-			return;
-		}
-
-		// Separator and section header
-		var separator = '<div class="gfcc-flyout-separator" style="border-top:1px solid #e1e7ec; margin:20px 0 10px; padding-top:10px;">';
-		separator += '<strong style="font-size:13px; color:#3a4a5b;">Conditional Compass</strong>';
-		separator += '</div>';
-		dialogContent.insertAdjacentHTML('beforeend', separator);
-
-		// Define our toggles
-		var toggleDefs = [
-			{ id: 'gfcc-toggle-field-id', label: i18n.hideFieldId, checked: config.gfccHideFieldId, setting: 'gfcc_hide_field_id_badges' },
-			{ id: 'gfcc-toggle-depends', label: i18n.hideDepends, checked: config.gfccHideDepends, setting: 'gfcc_hide_depends_deps' },
-			{ id: 'gfcc-toggle-used', label: i18n.hideUsed, checked: config.gfccHideUsed, setting: 'gfcc_hide_used_deps' },
-			{ id: 'gfcc-toggle-copy', label: i18n.hideCopy, checked: config.gfccHideCopy, setting: 'gfcc_hide_copy_badge' }
-		];
-
-		// Create each toggle using GF's native Toggle component
-		toggleDefs.forEach(function (t) {
-			var toggle = new GFToggle({
-				customAttributes: { 'data-js': 'gfcc-flyout-toggle' },
-				id: t.id,
-				icons: true,
-				label: t.label,
-				labelPosition: 'right',
-				labelVisible: true,
-				name: t.label,
-				target: '[data-js="gform-dialog-content"]',
-				targetPosition: 'beforeend',
-				initialChecked: t.checked,
-				theme: 'cosmos'
-			});
-
-			// Bind change event on the actual input
-			var input = toggle.elements && toggle.elements.input;
-			if (input) {
-				input.classList.add('gfcc-setting-toggle');
-				input.setAttribute('data-setting', t.setting);
-
-				input.addEventListener('change', function () {
-					var value = input.checked;
-
-					// Update body classes immediately
-					$(document).trigger('gfcc_setting_changed', [t.setting, value]);
-
-					// Persist to server
-					$.post(window.ajaxurl, {
-						action: 'gfcc_save_editor_setting',
-						setting: t.setting,
-						value: value ? 1 : 0
-					});
-				});
+			if (!isReady) {
+				return;
 			}
-		});
+
+			if (!document.querySelector(target[1] + '.anim-in-active')) {
+				button.click();
+			}
+
+			button.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+		}, 150);
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Visual Trace
+	 * ------------------------------------------------------------------- */
+
+	var activeTrace = null;
+
+	function fieldLinkHtml(id, labelHtml) {
+		return '<span class="gfcc-vt-field-link" role="button" tabindex="0" data-target-field-id="' + escapeHtml(id) + '">' + labelHtml + '</span>';
 	}
 
 	/**
-	 * Initialize all functionality when document is ready
+	 * "Name will be displayed if Job is Teacher AND Hobby is not empty", with links to the fields.
 	 *
-	 * @return {void}
+	 * @param {Object}      index  Form index
+	 * @param {Object}      node   Field whose logic is described
+	 * @param {string|null} usedId Only describe the rules that rely on this field
+	 * @return {string} HTML
 	 */
-	function init() {
-		// Initial badge update after a short delay to ensure DOM is ready
-		setTimeout(function () {
-			updateConditionalBadges();
-			initEditorFlyoutIntegration();
-		}, 500);
+	function describeLogicHtml(index, node, usedId) {
+		var sentences = [];
 
-		// Listen for field settings load
-		$(document).on('gform_load_field_settings', function (event, field, form) {
-			debouncedUpdateConditionalBadges();
+		node.groups.forEach(function (group) {
+			var rules = getRules(group.logic).filter(function (rule) {
+				return usedId === null || getRuleFieldId(rule) === usedId;
+			});
+
+			if (!rules.length) {
+				return;
+			}
+
+			var parts = rules.map(function (rule) {
+				var sourceId = getRuleFieldId(rule);
+				var condition = getRuleCondition(rule);
+				var labelHtml = '<strong>' + escapeHtml(getRuleSourceLabel(index, rule)) + '</strong>';
+
+				return (index.nodes[sourceId] ? fieldLinkHtml(sourceId, labelHtml) : labelHtml) +
+					' ' + escapeHtml(condition.operator) +
+					(condition.value === '' ? '' : ' <strong>' + escapeHtml(condition.value) + '</strong>');
+			});
+
+			sentences.push(
+				fieldLinkHtml(node.id, '<strong>' + escapeHtml(getTargetLabel(node, group.kind)) + '</strong>') +
+				' ' + escapeHtml(getActionText(group.logic)) + ' ' + parts.join(escapeHtml(getConnector(group.logic)))
+			);
 		});
 
-		// Listen for field property changes
-		if (typeof gform !== 'undefined' && gform.addAction) {
-			gform.addAction('gform_post_set_field_property', function (property, field, value, prevValue) {
-				if (property === 'conditionalLogic' || property === 'enableConditionalLogic') {
-					debouncedUpdateConditionalBadges(field.id);
-				} else if (property === 'label' || property === 'adminLabel') {
-					debouncedUpdateConditionalBadges();
-				}
-			});
-		}
-
-		// Listen for conditional logic updates
-		$(document).on('gform_field_conditional_logic_updated', function () {
-			debouncedUpdateConditionalBadges();
-		});
-
-		// Listen for settings panel close
-		$(document).on('click', '.gform-settings-panel__header-icon--close', function () {
-			setTimeout(function () {
-				debouncedUpdateConditionalBadges();
-			}, 300);
-		});
-
-		// Listen for conditional logic field actions
-		if (typeof gform !== 'undefined' && gform.addAction) {
-			gform.addAction('gform_post_conditional_logic_field_action', function () {
-				debouncedUpdateConditionalBadges();
-			});
-		}
-
-		// Set up MutationObserver for DOM changes
-		var formEditorTarget = document.querySelector('#gform_fields, .gform-form-editor');
-		if (formEditorTarget && window.MutationObserver) {
-			var observer = new MutationObserver(function (mutations) {
-				var shouldUpdate = false;
-
-				mutations.forEach(function (mutation) {
-					if (mutation.target && mutation.target.classList) {
-						if (mutation.target.classList.contains('gform-settings-panel__content') ||
-							mutation.target.classList.contains('gfield_conditional_logic_rules_container')) {
-							shouldUpdate = true;
-						}
-					}
-				});
-
-				if (shouldUpdate) {
-					debouncedUpdateConditionalBadges();
-				}
-			});
-
-			observer.observe(formEditorTarget, {
-				childList: true,
-				subtree: true,
-				attributes: false
-			});
-		}
+		return sentences.join('<br><br>');
 	}
 
-	// Initialize when document is ready
-	$(document).ready(init);
-
-	// ===== Copy/Paste Conditional Logic =====
-
-	var copiedConditions = null;
-	var sourceFieldId = null;
-	var lastClickedIndex = -1;
-
-	/**
-	 * Show a toast notification
-	 *
-	 * @param {string} message The message to display
-	 */
-	function showToast(message) {
-		$('.gfcc-toast').remove();
-		var $toast = $('<div class="gfcc-toast"></div>').text(message);
-		$('body').append($toast);
-		setTimeout(function () { $toast.remove(); }, 2500);
-	}
-
-	/**
-	 * Get a simple text summary of a field's conditional logic
-	 *
-	 * @param {Object} field The field object
-	 * @return {string} Text summary or empty string
-	 */
-	function getConditionSummaryText(field) {
-		if (!field || !field.conditionalLogic || !field.conditionalLogic.rules || field.conditionalLogic.rules.length === 0) {
+	function describeUsageHtml(index, node) {
+		if (!node.usedBy.length) {
 			return '';
 		}
 
-		var cl = field.conditionalLogic;
-		var action = cl.actionType === 'hide' ? gfFieldIdCondTranslations.willBeHiddenIf : gfFieldIdCondTranslations.willBeDisplayedIf;
-		var parts = cl.rules.map(function (rule) {
-			return getFieldDisplayLabel(rule.fieldId) + ' ' + (gfFieldIdCondTranslations.operators[rule.operator] || rule.operator) + ' ' + (rule.value || '');
-		});
-
-		var glue = cl.logicType === 'all'
-			? (gfFieldIdCondTranslations.andConnector || ' AND ')
-			: (gfFieldIdCondTranslations.orConnector || ' OR ');
-
-		return action + ' ' + parts.join(glue);
+		return escapeHtml(i18n.isUsedByField) + node.usedBy.map(function (id) {
+			return fieldLinkHtml(id, '<strong>' + escapeHtml(getNodeLabel(index.nodes[id])) + '</strong> (ID:' + escapeHtml(id) + ')');
+		}).join(escapeHtml(i18n.andConnector));
 	}
 
 	/**
-	 * Open the Paste modal with field list
+	 * Walk through a field, the fields it depends on, then the fields that depend on it.
+	 *
+	 * @param {number|string} fieldId Field ID, or "submit"
 	 */
-	function openPasteModal() {
-		var allFields = getAllConditionalLogicFields();
-		console.log('[GFCC DEBUG] openPasteModal() called', { copiedConditions: copiedConditions, form: !!window.form, fields: allFields.length });
-		if (!copiedConditions || !window.form || !allFields.length) {
-			console.log('[GFCC DEBUG] openPasteModal() — early return (missing data)');
+	function startVisualTrace(fieldId) {
+		var index = buildIndex();
+		var source = index.nodes[String(fieldId)];
+		var driver = window.gfccDriver && window.gfccDriver.driver;
+
+		if (!source) {
 			return;
 		}
-		console.log('[GFCC DEBUG] openPasteModal() — building modal, field count:', allFields.length);
 
-		// Remove any existing modal
-		$('#gfcc-modal-overlay').remove();
-		$('#gfcc-modal').remove();
+		if (!driver) {
+			console.error('Gravity Forms Conditional Compass: Driver.js is not loaded');
+			return;
+		}
 
-		var selectedIds = {};
-		lastClickedIndex = -1;
-		var sourceFieldToken = isSubmitFieldId(sourceFieldId) ? 'SUBMIT' : sourceFieldId;
+		if (!source.usedBy.length && !source.groups.length) {
+			showToast(i18n.notInAnyCondition);
+			return;
+		}
 
-		// Build field list HTML
-		var listHtml = '';
-		allFields.forEach(function (field, index) {
-			if (!field || !field.id) return;
+		var visited = {};
+		var trace = [];
 
-			// Skip the source field entirely
-			if (field.id === sourceFieldId) return;
-
-			var label = field.adminLabel || field.label || 'Field ' + field.id;
-			var safeLabel = $('<span/>').text(label).html();
-			var condSummary = getConditionSummaryText(field);
-			var safeCond = condSummary ? $('<span/>').text(condSummary).html() : '';
-
-			listHtml += '<div class="gfcc-modal-field-item" data-field-id="' + field.id + '" data-index="' + index + '">';
-			listHtml += '<input type="checkbox" />';
-			listHtml += '<div class="gfcc-modal-field-label">';
-			listHtml += '<span class="gfcc-modal-field-name">' + safeLabel + '</span>';
-			listHtml += '<span class="gfcc-modal-field-id">(ID: ' + field.id + ')</span>';
-			if (safeCond) {
-				listHtml += '<span class="gfcc-modal-field-cond">' + safeCond + '</span>';
+		function addStep(id, descriptionHtml) {
+			if (!visited[id]) {
+				visited[id] = true;
+				trace.push({ node: index.nodes[id], descriptionHtml: descriptionHtml });
 			}
-			listHtml += '</div></div>';
+		}
+
+		addStep(source.id, [describeLogicHtml(index, source, null), describeUsageHtml(index, source)].filter(Boolean).join('<br><br>'));
+
+		source.groups.forEach(function (group) {
+			getRules(group.logic).forEach(function (rule) {
+				var id = getRuleFieldId(rule);
+
+				if (index.nodes[id]) {
+					addStep(id, describeLogicHtml(index, source, id));
+				}
+			});
 		});
 
-		// Build modal HTML - overlay and modal as SIBLING elements (not nested)
-		var hideCondLabel = gfFieldIdCondTranslations.hideConditionSummaries || 'Hide condition summaries';
-		var modalHtml =
-			'<div id="gfcc-modal-overlay"></div>' +
-			'<div id="gfcc-modal">' +
+		source.usedBy.forEach(function (id) {
+			addStep(id, describeLogicHtml(index, index.nodes[id], source.id));
+		});
+
+		closeLogicFlyouts();
+
+		if (activeTrace) {
+			activeTrace.destroy();
+		}
+
+		// Driver.js writes the button and title texts as HTML.
+		activeTrace = driver({
+			showProgress: true,
+			progressText: escapeHtml(i18n.progress),
+			animate: true,
+			allowClose: true,
+			doneBtnText: escapeHtml(i18n.done),
+			nextBtnText: escapeHtml(i18n.next),
+			prevBtnText: escapeHtml(i18n.previous),
+			showButtons: ['next', 'previous', 'close'],
+			steps: trace.map(function (step, position) {
+				var next = trace[position + 1];
+				var previous = trace[position - 1];
+
+				return {
+					element: '#field_' + step.node.id,
+					popover: {
+						title: escapeHtml(getNodeLabel(step.node)),
+						description: step.descriptionHtml,
+						nextBtnText: next ? escapeHtml(getNodeLabel(next.node)) + ' →' : escapeHtml(i18n.done),
+						prevBtnText: '← ' + escapeHtml(previous ? getNodeLabel(previous.node) : i18n.previous)
+					}
+				};
+			}),
+			onDestroyed: function () {
+				activeTrace = null;
+			}
+		});
+
+		activeTrace.drive();
+	}
+
+	window.startVisualTrace = startVisualTrace;
+
+	/* ---------------------------------------------------------------------
+	 * Copy / paste
+	 * ------------------------------------------------------------------- */
+
+	var closePasteModal = null;
+
+	function showToast(message) {
+		$('.gfcc-toast').remove();
+
+		var $toast = $('<div class="gfcc-toast" role="status"></div>').text(message).appendTo('body');
+
+		setTimeout(function () {
+			$toast.remove();
+		}, 2500);
+	}
+
+	function getConditionSummaryText(index, node) {
+		return node.groups.filter(function (group) {
+			return group.kind !== 'next';
+		}).map(function (group) {
+			return getActionText(group.logic) + ' ' + getRules(group.logic).map(function (rule) {
+				return getRuleText(index, rule);
+			}).join(getConnector(group.logic));
+		}).join('');
+	}
+
+	/**
+	 * Whether Gravity Forms offers conditional logic on a field. It does not on Hidden fields, for
+	 * instance: rules pasted there could never be edited or removed from the editor.
+	 */
+	function supportsConditionalLogic(node) {
+		var registry = window.fieldSettings;
+
+		if (node.id === SUBMIT_ID || !registry) {
+			return true;
+		}
+
+		var settings = [node.object.type, node.object.inputType].map(function (type) {
+			return (type && registry[type]) || '';
+		}).join(',');
+
+		return settings === ',' || /conditional_logic_(field|page)_setting/.test(settings);
+	}
+
+	/**
+	 * Write a copy of the conditions on the target fields, and tell Gravity Forms about it.
+	 */
+	function pasteConditions(conditions, targetIds) {
+		var index = buildIndex();
+		var pasted = 0;
+
+		targetIds.forEach(function (id) {
+			var node = index.nodes[id];
+
+			if (!node) {
+				return;
+			}
+
+			var previous = node.object.conditionalLogic;
+			var logic = JSON.parse(JSON.stringify(conditions));
+
+			logic.enabled = true;
+			node.object.conditionalLogic = logic;
+			pasted++;
+
+			// Same signal as when a setting is changed by hand.
+			if (id !== SUBMIT_ID && window.gform && window.gform.doAction) {
+				window.gform.doAction('gform_post_set_field_property', 'conditionalLogic', node.object, logic, previous);
+			}
+
+			// The settings panel holds its own copy of the logic of the selected field, and would
+			// write the old rules back at the next change.
+			getLogicFlyouts().forEach(function (flyout) {
+				if (String(flyout.fieldId) === id && flyout.objectType !== 'next_button' && flyout.getStateForField) {
+					flyout.state = flyout.getStateForField(flyout.fieldId);
+					flyout.renderSidebar();
+				}
+			});
+
+			var compactIcon = document.getElementById('gfield_' + id + '-conditional-logic-icon');
+
+			if (compactIcon) {
+				compactIcon.style.display = 'block';
+			}
+		});
+
+		refreshBadges();
+		showToast(format(i18n.conditionsPasted, String(pasted)));
+	}
+
+	/**
+	 * Copy the conditions of a field and let the user choose where to paste them.
+	 */
+	function openPasteModal(sourceId) {
+		var index = buildIndex();
+		var source = index.nodes[sourceId];
+		var group = source && source.groups.filter(function (item) {
+			return item.kind !== 'next';
+		})[0];
+
+		if (!group) {
+			showToast(i18n.noConditionsToCopy);
+			return;
+		}
+
+		if (closePasteModal) {
+			closePasteModal(true);
+		}
+
+		var conditions = JSON.parse(JSON.stringify(group.logic));
+
+		conditions.rules = getRules(conditions);
+
+		var usedIds = conditions.rules.map(getRuleFieldId);
+
+		closeLogicFlyouts();
+		var lastClicked = null;
+
+		// Gravity Forms has no conditional logic inside a Repeater, so nested fields are left out.
+		var itemsHtml = index.order.filter(function (id) {
+			return id !== sourceId && !index.nodes[id].isNested;
+		}).map(function (id) {
+			var node = index.nodes[id];
+			var summary = getConditionSummaryText(index, node);
+			var note = usedIds.indexOf(id) > -1
+				? i18n.cannotDependOnItself
+				: (supportsConditionalLogic(node) ? '' : i18n.noLogicOnThisField);
+			var isDisabled = note !== '';
+			var label = escapeHtml(getNodeLabel(node));
+
+			return '<div class="gfcc-modal-field-item' + (isDisabled ? ' disabled' : '') + '" data-field-id="' + escapeHtml(id) + '">' +
+				'<input type="checkbox" aria-label="' + label + ' (ID: ' + escapeHtml(id) + ')"' + (isDisabled ? ' disabled' : '') + ' />' +
+				'<div class="gfcc-modal-field-label">' +
+				'<span class="gfcc-modal-field-name">' + label + '</span>' +
+				'<span class="gfcc-modal-field-id">(ID: ' + escapeHtml(id) + ')</span>' +
+				(isDisabled ? '<span class="gfcc-modal-field-note">' + escapeHtml(note) + '</span>' : '') +
+				(summary ? '<span class="gfcc-modal-field-cond">' + escapeHtml(summary) + '</span>' : '') +
+				'</div></div>';
+		}).join('');
+
+		var $overlay = $('<div id="gfcc-modal-overlay"></div>');
+		var $modal = $(
+			'<div id="gfcc-modal" role="dialog" aria-modal="true" aria-labelledby="gfcc-modal-title">' +
 			'<div class="gfcc-modal-header">' +
-			'<h3>' + gfFieldIdCondTranslations.selectFieldsToPaste.replace('%d', sourceFieldToken) + '</h3>' +
-			'<button class="gfcc-modal-close" type="button">&times;</button>' +
+			'<h3 id="gfcc-modal-title">' + escapeHtml(format(i18n.selectFieldsToPaste, sourceId === SUBMIT_ID ? i18n.badgeSubmit : sourceId)) + '</h3>' +
+			'<button class="gfcc-modal-close" type="button" aria-label="' + escapeHtml(i18n.close) + '">&times;</button>' +
 			'</div>' +
 			'<div class="gfcc-modal-toolbar">' +
 			'<div class="gfcc-modal-search">' +
-			'<input type="text" placeholder="' + gfFieldIdCondTranslations.searchFields + '" />' +
+			'<input type="text" placeholder="' + escapeHtml(i18n.searchFields) + '" aria-label="' + escapeHtml(i18n.searchFields) + '" />' +
 			'</div>' +
 			'<div class="gform-toggle gform-toggle--theme-cosmos gform-toggle--label-right gform-toggle--size-s gfcc-modal-toggle">' +
 			'<input class="gform-toggle__toggle gform-toggle__toggle--has-icons" id="gfcc-modal-hide-cond-toggle" type="checkbox">' +
-			'<label class="gform-toggle__label" for="gfcc-modal-hide-cond-toggle">' + hideCondLabel + '</label>' +
+			'<label class="gform-toggle__label" for="gfcc-modal-hide-cond-toggle">' + escapeHtml(i18n.hideConditionSummaries) + '</label>' +
 			'</div>' +
 			'</div>' +
-			'<div class="gfcc-modal-list">' +
-			listHtml +
-			'</div>' +
+			'<div class="gfcc-modal-list">' + itemsHtml + '</div>' +
 			'<div class="gfcc-modal-footer">' +
-			'<button class="gfcc-modal-btn gfcc-modal-close" type="button">' + gfFieldIdCondTranslations.cancel + '</button>' +
-			'<button class="gfcc-modal-btn gfcc-modal-btn-primary" id="gfcc-paste-btn" type="button" disabled>' +
-			gfFieldIdCondTranslations.pasteConditionsTo.replace('%d', '0') +
-			'</button>' +
+			'<button class="gfcc-modal-btn gfcc-modal-cancel" type="button">' + escapeHtml(i18n.cancel) + '</button>' +
+			'<button class="gfcc-modal-btn gfcc-modal-btn-primary" id="gfcc-paste-btn" type="button" disabled></button>' +
 			'</div>' +
-			'</div>';
+			'</div>'
+		);
 
-		$('body').append(modalHtml);
+		var $pasteButton = $modal.find('#gfcc-paste-btn');
 
-		// Toggle to hide/show condition summaries in modal
-		$('#gfcc-modal-hide-cond-toggle').on('change', function () {
-			$('#gfcc-modal').toggleClass('gfcc-hide-cond', this.checked);
-		});
+		function getItems() {
+			return $modal.find('.gfcc-modal-field-item:not(.disabled)');
+		}
 
-		// Focus search
-		$('#gfcc-modal .gfcc-modal-search input').focus();
+		function select(item, isSelected) {
+			$(item).toggleClass('selected', isSelected).find('input').prop('checked', isSelected);
+		}
 
 		function updatePasteButton() {
-			var count = Object.keys(selectedIds).length;
-			$('#gfcc-paste-btn')
-				.text(gfFieldIdCondTranslations.pasteConditionsTo.replace('%d', count))
-				.prop('disabled', count === 0);
+			var count = getItems().filter('.selected').length;
+
+			$pasteButton.text(format(i18n.pasteConditionsTo, String(count))).prop('disabled', count === 0);
 		}
 
-		function closeModal() {
-			var $modal = $('#gfcc-modal');
-			var $overlay = $('#gfcc-modal-overlay');
-			$modal.addClass('closing');
-			$overlay.addClass('closing');
-			setTimeout(function () {
-				$modal.remove();
-				$overlay.remove();
-			}, 190);
-			$(document).off('keydown.gfccModal');
-		}
+		function close(isImmediate) {
+			closePasteModal = null;
+			document.removeEventListener('keydown', onKeydown, true);
+			$modal.add($overlay).addClass('closing');
 
-		// Click / Shift+Click selection
-		$('#gfcc-modal').on('click', '.gfcc-modal-field-item:not(.source-field)', function (e) {
-			var $item = $(this);
-			var fieldId = normalizeFieldId($item.attr('data-field-id'));
-			var index = parseInt($item.attr('data-index'), 10);
-			var fieldKey = String(fieldId);
-
-			if (fieldId === null || isNaN(index)) {
+			if (isImmediate === true) {
+				$modal.add($overlay).remove();
 				return;
 			}
 
-			if (e.shiftKey && lastClickedIndex >= 0) {
-				// Range select
-				var start = Math.min(lastClickedIndex, index);
-				var end = Math.max(lastClickedIndex, index);
+			setTimeout(function () {
+				$modal.add($overlay).remove();
+			}, 190);
 
-				$('#gfcc-modal .gfcc-modal-field-item:not(.source-field)').each(function () {
-					var idx = parseInt($(this).attr('data-index'), 10);
-					if (idx >= start && idx <= end) {
-						var fId = normalizeFieldId($(this).attr('data-field-id'));
-						if (fId === null) {
-							return;
-						}
-						selectedIds[String(fId)] = fId;
-						$(this).addClass('selected').find('input[type="checkbox"]').prop('checked', true);
-					}
-				});
-			} else {
-				// Toggle single
-				if (selectedIds[fieldKey]) {
-					delete selectedIds[fieldKey];
-					$item.removeClass('selected').find('input[type="checkbox"]').prop('checked', false);
-				} else {
-					selectedIds[fieldKey] = fieldId;
-					$item.addClass('selected').find('input[type="checkbox"]').prop('checked', true);
-				}
+			// Look the badge up again: it may have been rendered anew in the meantime.
+			var opener = document.querySelector('#field_' + sourceId + ' .gfcc-copy-conditions-btn[data-field-id="' + sourceId + '"]');
+
+			if (opener) {
+				opener.focus();
+			}
+		}
+
+		function onKeydown(event) {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+				close();
+				return;
 			}
 
-			lastClickedIndex = index;
+			if (event.key !== 'Tab') {
+				return;
+			}
+
+			// Keep the focus inside the dialog.
+			var focusable = $modal.find('input, button').filter(':visible:enabled').get();
+			var edge = event.shiftKey ? focusable[0] : focusable[focusable.length - 1];
+
+			if (document.activeElement === edge || !$modal[0].contains(document.activeElement)) {
+				event.preventDefault();
+				focusable[event.shiftKey ? focusable.length - 1 : 0].focus();
+			}
+		}
+
+		// Every handler lives on the dialog itself and disappears with it.
+		$modal.on('click', '.gfcc-modal-field-item:not(.disabled)', function (event) {
+			var $visible = getItems().filter(':visible');
+			var position = $visible.index(this);
+			var from = lastClicked ? $visible.index(lastClicked) : -1;
+
+			if (event.shiftKey && from > -1) {
+				$visible.slice(Math.min(from, position), Math.max(from, position) + 1).each(function () {
+					select(this, true);
+				});
+			} else {
+				select(this, !$(this).hasClass('selected'));
+			}
+
+			lastClicked = this;
 			updatePasteButton();
 		});
 
-		// Search filter
-		$('#gfcc-modal .gfcc-modal-search input').on('input', function () {
-			var query = $(this).val().toLowerCase();
-			$('#gfcc-modal .gfcc-modal-field-item').each(function () {
-				var text = $(this).text().toLowerCase();
-				$(this).toggle(text.indexOf(query) >= 0);
+		$modal.on('input', '.gfcc-modal-search input', function () {
+			var query = this.value.trim().toLowerCase();
+
+			$modal.find('.gfcc-modal-field-item').each(function () {
+				$(this).toggle(this.textContent.toLowerCase().indexOf(query) > -1);
 			});
 		});
 
-		// Close handlers - use event delegation like reference plugin
-		$(document).on('click.gfccModal', '.gfcc-modal-close', function (e) {
-			e.preventDefault();
-			e.stopPropagation();
-			closeModal();
+		$modal.on('change', '#gfcc-modal-hide-cond-toggle', function () {
+			$modal.toggleClass('gfcc-hide-cond', this.checked);
 		});
 
-		$(document).on('click.gfccModal', '#gfcc-modal-overlay', function (e) {
-			e.preventDefault();
-			e.stopPropagation();
-			closeModal();
+		$modal.on('click', '.gfcc-modal-close, .gfcc-modal-cancel', function () {
+			close();
 		});
 
-		// Escape key
-		$(document).on('keydown.gfccModal', function (e) {
-			if (e.key === 'Escape') {
-				closeModal();
-			}
+		$overlay.on('click', function () {
+			close();
 		});
 
-		// Paste action
-		$(document).on('click.gfccModal', '#gfcc-paste-btn', function () {
-			var ids = Object.keys(selectedIds).map(function (key) {
-				return selectedIds[key];
-			});
-			if (ids.length === 0) return;
+		$pasteButton.on('click', function () {
+			var ids = getItems().filter('.selected').map(function () {
+				return this.getAttribute('data-field-id');
+			}).get();
 
-			ids.forEach(function (targetId) {
-				var targetField = safelyGetFieldById(targetId);
-				if (!targetField) return;
+			close();
+			pasteConditions(conditions, ids);
+		});
 
-				// Deep copy the conditions and apply directly to field object
-				targetField.conditionalLogic = JSON.parse(JSON.stringify(copiedConditions));
-			});
+		updatePasteButton();
+		$('body').append($overlay, $modal);
+		document.addEventListener('keydown', onKeydown, true);
+		closePasteModal = close;
+		$modal.find('.gfcc-modal-search input').trigger('focus');
+	}
 
-			// Trigger GF update
-			if (typeof gform !== 'undefined' && gform.doAction) {
-				gform.doAction('gform_field_conditional_logic_updated');
-			}
+	/* ---------------------------------------------------------------------
+	 * Badge activation (mouse and keyboard)
+	 * ------------------------------------------------------------------- */
 
-			// Refresh all badges
-			updateConditionalBadges();
+	/**
+	 * Run the action of a badge.
+	 *
+	 * @param {Element} target Event target
+	 * @return {boolean} False when the target is not an active badge
+	 */
+	function activateBadge(target) {
+		var link = target.closest('.gfcc-vt-field-link');
 
-			closeModal();
+		if (link) {
+			startVisualTrace(link.getAttribute('data-target-field-id'));
+			return true;
+		}
 
-			showToast(gfFieldIdCondTranslations.conditionsPasted.replace('%d', ids.length));
+		var container = target.closest('.gfcc-field-badges');
+		var badge = container && target.closest('[role="button"]');
+
+		if (!badge || !container.contains(badge)) {
+			return false;
+		}
+
+		var id = container.getAttribute('data-field-id');
+
+		if (badge.matches('.gfcc-copy-conditions-btn')) {
+			openPasteModal(id);
+		} else if (badge.matches('.gfcc-cond-field-id, .gfcc-cond-to-field-id')) {
+			openConditionalLogicSettings(badge.getAttribute('data-target-field-id'), badge.getAttribute('data-kind'));
+		} else if (badge.matches('.gfcc-cond-separator, .gfcc-cond-to-separator')) {
+			var side = badge.matches('.gfcc-cond-separator') ? 'from' : 'to';
+
+			collapsed[id] = collapsed[id] || {};
+			collapsed[id][side] = !collapsed[id][side];
+			refreshBadges();
+		} else {
+			startVisualTrace(id);
+		}
+
+		return true;
+	}
+
+	// Capture phase: Gravity Forms stops the propagation of these events in several places.
+	document.addEventListener('click', function (event) {
+		if (event.target && event.target.closest && activateBadge(event.target)) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}, true);
+
+	document.addEventListener('keydown', function (event) {
+		if ((event.key === 'Enter' || event.key === ' ') && event.target && event.target.closest && activateBadge(event.target)) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}, true);
+
+	/* ---------------------------------------------------------------------
+	 * Editor Preferences
+	 * ------------------------------------------------------------------- */
+
+	var BODY_CLASSES = {
+		hideFieldId: 'gfcc-hide-field-id-badges',
+		hideDepends: 'gfcc-hide-cond-depends',
+		hideUsed: 'gfcc-hide-cond-used',
+		hideCopy: 'gfcc-hide-copy-badge'
+	};
+
+	function applyPreference(key, value) {
+		data.preferences.values[key] = value;
+		document.body.classList.toggle(BODY_CLASSES[key], value);
+	}
+
+	function savePreference(key, input) {
+		var value = input.checked;
+
+		applyPreference(key, value);
+
+		$.post(data.preferences.ajaxUrl, {
+			action: 'gfcc_save_editor_setting',
+			nonce: data.preferences.nonce,
+			setting: data.preferences.metaKeys[key],
+			value: value ? 1 : 0
+		}).fail(function () {
+			input.checked = !value;
+			applyPreference(key, !value);
+			showToast(data.preferences.saveFailed);
 		});
 	}
 
-	// Click handler for copy button — use native capture-phase listener
-	// to fire BEFORE GF's own handlers can swallow the event
-	document.addEventListener('click', function (e) {
-		if (!e.target || !e.target.closest) {
-			return;
-		}
-
-		var btn = e.target.closest('.gfcc-copy-conditions-btn');
-		if (!btn) {
-			return;
-		}
-
-		console.log('[GFCC DEBUG] Copy button clicked (capture phase)!', btn);
-		e.preventDefault();
-		e.stopPropagation();
-		e.stopImmediatePropagation();
-
-		var fieldId = normalizeFieldId(btn.getAttribute('data-field-id'));
-		console.log('[GFCC DEBUG] Field ID:', fieldId);
-		if (fieldId === null) { console.log('[GFCC DEBUG] fieldId is invalid, aborting'); return; }
-
-		var field = safelyGetFieldById(fieldId);
-		console.log('[GFCC DEBUG] Field object:', field);
-		if (!field || !field.conditionalLogic || !field.conditionalLogic.rules || field.conditionalLogic.rules.length === 0) {
-			console.log('[GFCC DEBUG] No conditions to copy');
-			showToast(gfFieldIdCondTranslations.noConditionsToCopy);
-			return;
-		}
-
-		// Store deep copy of conditions
-		copiedConditions = JSON.parse(JSON.stringify(field.conditionalLogic));
-		sourceFieldId = fieldId;
-		console.log('[GFCC DEBUG] Copied conditions:', copiedConditions);
-
-		showToast(gfFieldIdCondTranslations.conditionsCopied);
-
-		// Open paste modal immediately
-		console.log('[GFCC DEBUG] About to call openPasteModal()');
-		openPasteModal();
-		console.log('[GFCC DEBUG] openPasteModal() returned');
-	}, true); // <-- capture phase
-
 	/**
- * Start Visual Trace for a field
- * 
- * @param {number} sourceFieldId The ID of the field that was clicked
- */
-	function startVisualTrace(sourceFieldId) {
-		sourceFieldId = normalizeFieldId(sourceFieldId);
-		if (sourceFieldId === null) {
+	 * Find the content of the Editor Preferences dialog. The editor holds several dialogs of the
+	 * same kind (Embed, for instance), so look for the one with the Compact View toggle.
+	 */
+	function findPreferencesDialog() {
+		var nativeToggle = document.getElementById('editor-button-flyout-toggle-compact');
+
+		return nativeToggle && nativeToggle.closest('[data-js="gform-dialog-content"]');
+	}
+
+	function injectPreferences(dialog) {
+		if (dialog.querySelector('.gfcc-flyout-separator')) {
 			return;
 		}
 
+		var $section = $('<div class="gfcc-flyout-separator"><strong>Conditional Compass</strong></div>').appendTo(dialog);
 
-		// Check Driver.js availability
-		if (!window.driver || !window.driver.js || !window.driver.js.driver) {
-			console.error('Visual Trace: Driver.js is not loaded properly', window.driver);
-			alert('Error: Driver.js not loaded.');
-			return;
+		Object.keys(BODY_CLASSES).forEach(function (key) {
+			var id = 'gfcc-toggle-' + key;
+
+			// Same markup as the native Toggle component, so it gets the native look.
+			$('<div class="gform-toggle gform-toggle--theme-cosmos gform-toggle--label-right gform-toggle--size-s gfcc-flyout-toggle"></div>')
+				.append($('<input type="checkbox" class="gform-toggle__toggle gform-toggle__toggle--has-icons gfcc-setting-toggle">').attr({ id: id, 'data-setting': data.preferences.metaKeys[key] }).prop('checked', data.preferences.values[key]))
+				.append($('<label class="gform-toggle__label"></label>').attr('for', id).text(i18n[key]))
+				.appendTo($section)
+				.find('input')
+				.on('change', function () {
+					savePreference(key, this);
+				});
+		});
+	}
+
+	function initPreferences() {
+		Object.keys(BODY_CLASSES).forEach(function (key) {
+			applyPreference(key, !!data.preferences.values[key]);
+		});
+
+		// Gravity Forms builds the dialog asynchronously.
+		var attempts = 0;
+		var timer = setInterval(function () {
+			var dialog = findPreferencesDialog();
+
+			if (dialog) {
+				injectPreferences(dialog);
+			}
+
+			if (dialog || ++attempts > 50) {
+				clearInterval(timer);
+			}
+		}, 200);
+
+		document.addEventListener('click', function (event) {
+			if (event.target && event.target.closest && event.target.closest('[data-js="editor-flyout-trigger"]')) {
+				setTimeout(function () {
+					var dialog = findPreferencesDialog();
+
+					if (dialog) {
+						injectPreferences(dialog);
+					}
+				}, 0);
+			}
+		}, true);
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Live updates
+	 * ------------------------------------------------------------------- */
+
+	function initLiveUpdates() {
+		// Gravity Forms writes rule changes straight to the form object, without firing any hook:
+		// watch the conditional logic controls themselves.
+		['change', 'click'].forEach(function (type) {
+			document.addEventListener(type, function (event) {
+				if (event.target && event.target.closest && event.target.closest('[class*="conditional_logic"], [id*="conditional_logic"]')) {
+					scheduleRefresh();
+				}
+			}, true);
+		});
+
+		$(document).on('gform_load_field_settings gform_field_added gform_field_deleted', scheduleRefresh);
+
+		if (window.gform && window.gform.addAction) {
+			['gform_field_duplicated', 'gform_after_refresh_field_preview', 'gform_after_change_input_type'].forEach(function (hook) {
+				window.gform.addAction(hook, function () {
+					scheduleRefresh();
+				});
+			});
+
+			window.gform.addAction('gform_post_set_field_property', function (property) {
+				if (['conditionalLogic', 'enableConditionalLogic', 'nextButton', 'label', 'adminLabel', 'inputs'].indexOf(property) > -1) {
+					scheduleRefresh();
+				}
+			});
 		}
 
-		// Ensure form object exists
-		var formData = window.form;
-		if (typeof formData === 'undefined' || !formData) {
-			console.error('Visual Trace: Form data not found', formData);
-			return;
+		$(document).on('input change', '#submit_text', function () {
+			setTimeout(scheduleRefresh, 0);
+		});
+
+		// Anything that re-renders fields: saving, dragging, other add-ons.
+		var fields = document.getElementById('gform_fields');
+
+		if (fields && window.MutationObserver) {
+			new MutationObserver(function (mutations) {
+				var isForeign = mutations.some(function (mutation) {
+					var isOurs = mutation.target.closest && mutation.target.closest('.gfcc-field-badges');
+
+					return !isOurs && Array.prototype.some.call(mutation.addedNodes, function (added) {
+						return added.nodeType === 1 && !added.classList.contains('gfcc-field-badges');
+					});
+				});
+
+				if (isForeign) {
+					scheduleRefresh();
+				}
+			}).observe(fields, { childList: true, subtree: true });
 		}
+	}
 
-		var sourceField = safelyGetFieldById(sourceFieldId);
-		if (!sourceField) {
-			console.error('Visual Trace: Source field not found');
-			return;
-		}
+	$(function () {
+		// The form object is printed in the footer: wait for it rather than trust a fixed delay.
+		var attempts = 0;
+		var timer = setInterval(function () {
+			var isReady = window.form && document.getElementById('gform_fields');
 
-
-
-		// Find all fields that depend on this source field
-		var dependentFields = [];
-
-		getAllConditionalLogicFields().forEach(function (field) {
-			if (!field || !field.conditionalLogic || !field.conditionalLogic.rules) {
+			if (!isReady && ++attempts < 100) {
 				return;
 			}
 
-			var dependsOnSource = false;
-			var relevantRules = [];
+			clearInterval(timer);
 
-			field.conditionalLogic.rules.forEach(function (rule) {
-				if (rule.fieldId == sourceFieldId) {
-					dependsOnSource = true;
-					relevantRules.push(rule);
-				}
-			});
-
-			if (dependsOnSource) {
-				dependentFields.push({
-					field: field,
-					rules: relevantRules
-				});
+			if (isReady) {
+				refreshBadges();
+				initLiveUpdates();
+				initPreferences();
 			}
-		});
-
-
-
-		if (dependentFields.length === 0) {
-
-			alert(gfFieldIdCondTranslations.field + ' ' + sourceFieldId + ' ' + gfFieldIdCondTranslations.isNotUsedInConditionalLogic || 'This field is not used in any conditional logic.');
-			return;
-		}
-
-		// Build related fields:
-		//  - source field (celui sur lequel on a cliqué)
-		//  - upstream fields : champs utilisés dans la logique conditionnelle du champ source
-		//  - downstream fields : champs qui utilisent le champ source dans leur logique
-		var upstreamMap = {};
-		var upstreamFields = [];
-
-		if (sourceField.conditionalLogic && Array.isArray(sourceField.conditionalLogic.rules)) {
-			sourceField.conditionalLogic.rules.forEach(function (rule) {
-				if (!rule || !rule.fieldId) {
-					return;
-				}
-
-				var upField = safelyGetFieldById(rule.fieldId);
-				if (!upField) {
-					return;
-				}
-
-				if (!upstreamMap[upField.id]) {
-					upstreamMap[upField.id] = {
-						field: upField,
-						rules: []
-					};
-					upstreamFields.push(upstreamMap[upField.id]);
-				}
-
-				upstreamMap[upField.id].rules.push(rule);
-			});
-		}
-
-		// Construire la liste ordonnée de tous les champs impliqués
-		// 1) champ source
-		// 2) champs dont il dépend (upstream)
-		// 3) champs qui dépendent de lui (downstream)
-		var allStepsData = [];
-
-		allStepsData.push({
-			type: 'source',
-			field: sourceField,
-			rules: (sourceField.conditionalLogic && Array.isArray(sourceField.conditionalLogic.rules))
-				? sourceField.conditionalLogic.rules
-				: []
-		});
-
-		upstreamFields.forEach(function (item) {
-			allStepsData.push({
-				type: 'upstream',
-				field: item.field,
-				rules: item.rules
-			});
-		});
-
-		dependentFields.forEach(function (item) {
-			// éviter les doublons si un champ est déjà dans la liste
-			var exists = allStepsData.some(function (s) {
-				return s.field.id === item.field.id;
-			});
-
-			if (!exists) {
-				allStepsData.push({
-					type: 'downstream',
-					field: item.field,
-					rules: item.rules
-				});
-			}
-		});
-
-		// Générer les steps Driver.js à partir de cette liste
-		var steps = allStepsData.map(function (item, index) {
-			var field = item.field;
-			var description;
-
-			if (item.type === 'source') {
-				description = generateSelfDescriptionForField(sourceField, dependentFields);
-			} else if (item.type === 'downstream') {
-				description = generateNaturalLanguageDescription(field, sourceField, item.rules);
-			} else { // 'upstream'
-				description = generateNaturalLanguageDescription(sourceField, field, item.rules);
-			}
-
-			var prevItem = allStepsData[index - 1];
-			var nextItem = allStepsData[index + 1];
-
-			var nextLabel = nextItem ? getFieldDisplayLabel(nextItem.field.id) + ' →' : 'Done';
-			var prevLabel = prevItem ? '← ' + getFieldDisplayLabel(prevItem.field.id) : '← Previous';
-
-			return {
-				element: getFieldDomSelector(field.id),
-				popover: {
-					title: getFieldDisplayLabel(field.id),
-					description: description,
-					nextBtnText: nextLabel,
-					prevBtnText: prevLabel
-				}
-			};
-		});
-
-
-
-
-
-
-		try {
-			// Configure Driver
-			var driverObj = window.driver.js.driver({
-				showProgress: true,
-				animate: true,
-				allowClose: true,
-				doneBtnText: 'Done',
-				nextBtnText: 'Next',
-				prevBtnText: 'Previous',
-				showButtons: ['next', 'previous'],
-				steps: steps,
-				onPopoverRendered: function () {
-					// Previous button hiding is done via CSS (.driver-popover-prev-btn[disabled])
-				}
-			});
-
-
-			driverObj.drive();
-		} catch (err) {
-			console.error('Visual Trace: Error initializing or running driver', err);
-		}
-	}
-
-	window.startVisualTrace = startVisualTrace; // <— add this line
-
-	/**
-	 * Generate Natural Language Description for Visual Trace
-	 */
-	function generateNaturalLanguageDescription(targetField, sourceField, rules) {
-		// "Field [Target] will be [Action] if Field [Source] [Condition]"
-
-		var actionType = targetField.conditionalLogic.actionType || 'show';
-		var actionText = actionType === 'show' ? gfFieldIdCondTranslations.willBeDisplayedIf : gfFieldIdCondTranslations.willBeHiddenIf;
-
-		var targetLabelHtml = '<strong>' + getFieldDisplayLabel(targetField.id) + '</strong>';
-		var desc = makeFieldLink(targetField.id, targetLabelHtml) + ' ' + actionText + ' ';
-
-		var ruleDescriptions = rules.map(function (rule) {
-			var operator = rule.operator || 'is';
-			var value = rule.value;
-			var operatorText = gfFieldIdCondTranslations.operators[operator] || operator;
-
-			var conditionText = '';
-			if ((operator === 'is' || operator === 'isnot') && !value) {
-				conditionText = operator === 'is' ? gfFieldIdCondTranslations.isEmpty : gfFieldIdCondTranslations.isNotEmpty;
-			} else {
-				conditionText = operatorText + ' <strong>' + (value || '') + '</strong>';
-			}
-
-			var sourceLabelHtml = '<strong>' + getFieldDisplayLabel(sourceField.id) + '</strong>';
-			return makeFieldLink(sourceField.id, sourceLabelHtml) + ' ' + conditionText;
-		});
-
-		desc += ruleDescriptions.join(' ' + (targetField.conditionalLogic.logicType === 'all' ? gfFieldIdCondTranslations.allConditionsMustBeMet : gfFieldIdCondTranslations.anyConditionCanBeMet) + ' ');
-
-		return desc;
-	}
-
-	// Description pour le champ lui‑même (ses propres règles)
-
-	// Crée un lien cliquable vers un champ dans le texte du popover
-	function makeFieldLink(fieldId, labelHtml) {
-		return '<span class="gfcc-vt-field-link" data-target-field-id="' +
-			fieldId + '">' + labelHtml + '</span>';
-	}
-
-	// Description pour le champ lui‑même (ses propres règles) avec liens cliquables
-	function generateSelfDescriptionForField(field, dependentFields) {
-		// Build the "is used by" description from dependent fields
-		var usedByParts = [];
-		if (dependentFields && dependentFields.length > 0) {
-			dependentFields.forEach(function (dep) {
-				var depLabel = getFieldDisplayLabel(dep.field.id);
-				var depLabelHtml = '<strong>' + depLabel + '</strong> (ID:' + dep.field.id + ')';
-				usedByParts.push(makeFieldLink(dep.field.id, depLabelHtml));
-			});
-		}
-
-		var usedByDesc = '';
-		if (usedByParts.length > 0) {
-			usedByDesc = (gfFieldIdCondTranslations.isUsedByField || 'Is used by field ') + usedByParts.join((gfFieldIdCondTranslations.andConnector || ' AND '));
-		}
-
-		if (!field.conditionalLogic || !field.conditionalLogic.rules || field.conditionalLogic.rules.length === 0) {
-			return usedByDesc || gfFieldIdCondTranslations.thisField;
-		}
-
-		var actionType = field.conditionalLogic.actionType || 'show';
-		var actionText = actionType === 'show'
-			? gfFieldIdCondTranslations.willBeDisplayedIf
-			: gfFieldIdCondTranslations.willBeHiddenIf;
-
-		var logicType = field.conditionalLogic.logicType || 'all';
-		var rules = field.conditionalLogic.rules;
-
-		// Label du champ cible (Nom) cliquable
-		var targetLabelHtml = '<strong>' + getFieldDisplayLabel(field.id) + '</strong>';
-		var targetLabelLink = makeFieldLink(field.id, targetLabelHtml);
-
-		// Règles : chaque champ conditionnel (Job, Hobbie, …) devient un lien
-		var ruleParts = rules.map(function (rule) {
-			var condFieldLabel = getFieldDisplayLabel(rule.fieldId);
-			var operator = rule.operator || 'is';
-			var value = rule.value;
-			var operatorText = gfFieldIdCondTranslations.operators[operator] || operator;
-
-			var conditionText;
-			if ((operator === 'is' || operator === 'isnot') && !value) {
-				conditionText = operator === 'is'
-					? gfFieldIdCondTranslations.isEmpty
-					: gfFieldIdCondTranslations.isNotEmpty;
-			} else {
-				conditionText = operatorText + ' <strong>' + (value || '') + '</strong>';
-			}
-
-			var sourceLabelHtml = '<strong>' + condFieldLabel + '</strong>';
-			var sourceLabelLink = makeFieldLink(rule.fieldId, sourceLabelHtml);
-
-			// Exemple rendu :  Job(est Second choix)  /  Hobbie(est 12)
-			return sourceLabelLink + ' ' + conditionText;
-		});
-
-		// Connecteur ET / OU traduisible
-		var glue = (logicType === 'all'
-			? (gfFieldIdCondTranslations.andConnector || ' AND ')
-			: (gfFieldIdCondTranslations.orConnector || ' OR ')
-		);
-
-		// Exemple global : Nom sera affiché si Job est Second choix ET Hobbie est 12
-		var desc = targetLabelLink + ' ' + actionText + ' ' + ruleParts.join(glue);
-
-		// Append "is used by" info if available
-		if (usedByDesc) {
-			desc += '<br><br>' + usedByDesc;
-		}
-
-		return desc;
-	}
-
-
-
-	/**
-	 * Check if a field is used in any other field's conditional logic
-	 *
-	 * @param {number} fieldId The field ID to check
-	 * @return {boolean} True if at least one other field references this field in its rules
-	 */
-	function isFieldUsedInConditionalLogic(fieldId) {
-		fieldId = normalizeFieldId(fieldId);
-		if (fieldId === null) {
-			return false;
-		}
-
-		var allFields = getAllConditionalLogicFields();
-		if (!allFields.length) {
-			return false;
-		}
-
-		for (var i = 0; i < allFields.length; i++) {
-			var field = allFields[i];
-			if (!field || !field.conditionalLogic || !field.conditionalLogic.rules) {
-				continue;
-			}
-			for (var j = 0; j < field.conditionalLogic.rules.length; j++) {
-				if (field.conditionalLogic.rules[j].fieldId == fieldId) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	// Bind click handler for main field ID badge (Visual Trace)
-	$(document).on('click', '.gfcc-inline-field-id', function (e) {
-		// Only handle clicks on the main ID badge, not the conditional ones or logic type badges
-		if ($(this).closest('.gfcc-cond-field-id').length > 0 ||
-			$(this).closest('.gfcc-cond-to-field-id').length > 0 ||
-			$(this).hasClass('gfcc-logic-type-all') ||
-			$(this).hasClass('gfcc-logic-type-any')) {
-			return;
-		}
-
-		var $container = $(this).closest('.gfcc-field-badges');
-		var fieldId = normalizeFieldId($container.attr('data-field-id'));
-
-		// Only trigger Visual Trace if this field is actually used by another field
-		if (fieldId === null || !isFieldUsedInConditionalLogic(fieldId)) {
-			return;
-		}
-
-		e.preventDefault();
-		e.stopPropagation();
-
-		startVisualTrace(fieldId);
-	});
-
-	// Fallback: native capturing handler for ID badges
-	document.addEventListener('click', function (e) {
-		if (!e.target || !e.target.closest) {
-			return;
-		}
-
-		var badge = e.target.closest('.gfcc-inline-field-id');
-		if (!badge) {
-			return;
-		}
-
-		// Skip conditional badges / logic-type badges (safety)
-		if (badge.closest('.gfcc-cond-field-id') ||
-			badge.closest('.gfcc-cond-to-field-id') ||
-			badge.classList.contains('gfcc-logic-type-all') ||
-			badge.classList.contains('gfcc-logic-type-any')) {
-			return;
-		}
-
-		var container = badge.closest('.gfcc-field-badges');
-		if (!container) {
-			return;
-		}
-
-		var fieldId = normalizeFieldId(container.getAttribute('data-field-id'));
-
-		// Only trigger Visual Trace if this field is actually used by another field
-		if (fieldId === null || !isFieldUsedInConditionalLogic(fieldId)) {
-			return;
-		}
-
-		e.preventDefault();
-		e.stopPropagation();
-
-		startVisualTrace(fieldId);
-	}, true); // note the `true` to use capture phase
-
-	// Clic sur un nom de champ dans le texte du popover Visual Trace
-	// -> relance Visual Trace en partant de ce champ
-	$(document).on('click', '.gfcc-vt-field-link', function (e) {
-		e.preventDefault();
-		e.stopPropagation();
-
-		var targetId = normalizeFieldId($(this).attr('data-target-field-id'));
-		if (targetId !== null && typeof startVisualTrace === 'function') {
-			startVisualTrace(targetId);
-		}
+		}, 100);
 	});
 
 })(jQuery);

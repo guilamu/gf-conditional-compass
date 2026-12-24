@@ -16,12 +16,13 @@ Display field IDs, conditional logic badges, and an interactive visual trace dir
 ## Trace And Reuse Rules
 
 - Launch a guided visual trace from any clickable field ID badge to follow dependencies step by step
+- See the logic of the submit button and of the Next button of each page, not only the logic of the fields
 - Copy one field's conditional logic and paste it to multiple target fields with search and Shift+Click range selection
 - Choose whether condition summaries stay visible while you review copied rules and target fields
 
 ## Document The Full Map
 
-- Open a full-page conditional logic map from **Settings → Conditional Logic Map**
+- Open a full-page conditional logic map from the form's **Settings → Conditional Compass**
 - Filter the output by **DEPENDS ON** or **USED BY** relationships to audit large forms faster
 - Copy the generated map to the clipboard for documentation, QA notes, or client handoff
 
@@ -31,21 +32,22 @@ Display field IDs, conditional logic badges, and an interactive visual trace dir
 - **Multilingual:** All interface strings are available in English and French
 - **Translation-Ready:** `.pot` and source `.po` files are included for additional locales
 - **Secure:** Uses nonce verification, capability checks, and escaped output in admin flows
+- **Conflict-Friendly:** Works in Gravity Forms No-Conflict Mode and keeps its libraries to itself
 - **GitHub Updates:** Supports WordPress-style update checks and one-click installs from GitHub releases
 - **Accessible:** Includes keyboard navigation for badges, toggles, and modal actions
 
 ## Requirements
 
 - Gravity Forms 2.10 or higher
-- WordPress 5.0 or higher
-- PHP 7.0 or higher
+- WordPress 5.8 or higher
+- PHP 7.4 or higher
 
 ## Installation
 
 1. Upload the `gf-conditional-compass` folder to `/wp-content/plugins/`
 2. Activate the plugin through the **Plugins** menu in WordPress
 3. Open any form from the **Forms** menu to load the editor enhancements automatically
-4. Use **Settings → Conditional Logic Map** to review the full logic map, or open **Editor Preferences** to hide badge types per user
+4. Use the form's **Settings → Conditional Compass** page to review the full logic map, or open **Editor Preferences** to hide badge types per user
 
 ## FAQ
 
@@ -55,11 +57,15 @@ No. Once activated, badges and the Visual Trace are available immediately in the
 
 ### Which Gravity Forms versions are supported?
 
-The plugin targets Gravity Forms 2.10 or higher. It relies on Gravity Forms' public editor APIs and the standard `gform_field_content` filter.
+The plugin targets Gravity Forms 2.10 or higher, and is tested up to Gravity Forms 3.3. It relies on Gravity Forms' public editor APIs and the standard `gform_field_content` filter.
+
+### The conditional badges are missing, only the field IDs show. What can I do?
+
+The badges are drawn by JavaScript, so something is keeping the script from running. Update to 1.4.0 or higher first: earlier versions lost their scripts when **Forms → Settings → No-Conflict Mode** was on. If the badges are still missing, open the browser console on the form editor and look for an error from another plugin, then deactivate that plugin to confirm.
 
 ### Can I hide certain badge types?
 
-Yes. Open the **Editor Preferences** flyout (cog icon next to the Save button) and use the Conditional Compass toggles to hide Field ID, "Depends on", "Used by", or "Copy" badges independently. Settings are saved per user.
+Yes. Open the **Editor Preferences** dialog (cog icon next to the Save button), or the form's **Settings → Conditional Compass** page, and use the Conditional Compass toggles to hide Field ID, "Depends on", "Used by", or "Copy" badges independently. Settings are saved per user.
 
 ### How does the auto-update work?
 
@@ -71,7 +77,7 @@ Yes. The plugin layers on top of Gravity Forms editor markup, so you can still a
 
 ```php
 add_filter( 'gform_field_content', function( $content, $field ) {
-  if ( function_exists( 'GFCommon::is_form_editor' ) && GFCommon::is_form_editor() && 3 === (int) $field->id ) {
+  if ( class_exists( 'GFCommon' ) && GFCommon::is_form_editor() && 3 === (int) $field->id ) {
     $content .= '<p class="my-admin-note">Review this field before publishing.</p>';
   }
 
@@ -86,17 +92,19 @@ gf-conditional-compass/
 ├── gf-conditional-compass.php                  # Main plugin bootstrap
 ├── README.md                                   # Plugin documentation
 ├── LICENSE                                     # Plugin license
+├── randomize.png                               # Arrow icon for badges
 ├── assets/
 │   ├── css/
+│   │   ├── driver.css                          # Driver.js styles (Visual Trace)
 │   │   ├── gf-conditional-compass.css          # Form builder badge styles
 │   │   └── gf-conditional-compass-map.css      # Conditional Logic Map page styles
 │   ├── images/
 │   │   ├── icon-128x128.png                    # Small plugin icon
 │   │   ├── icon-256x256.png                    # Large plugin icon
 │   │   ├── logo.bw.svg                         # Monochrome logo asset
-│   │   ├── logo.png                            # Main plugin logo
-│   │   └── randomize.png                       # Arrow icon for badges
+│   │   └── logo.png                            # Main plugin logo
 │   └── js/
+│       ├── driver.js                           # Driver.js library (Visual Trace)
 │       ├── gf-conditional-compass.js           # Form builder interactions
 │       └── gf-conditional-compass-map.js       # Conditional Logic Map interactions
 ├── includes/
@@ -110,6 +118,27 @@ gf-conditional-compass/
 ```
 
 ## Changelog
+
+### 1.4.0 - 2026-12-24
+- **New:** Gravity Forms No-Conflict Mode is supported. Until now it removed the plugin's scripts, which left only the plain ID badges in the editor
+- **New:** The conditions of the Next button of a page are shown in the editor and on the map, and the submit button is now on the map too
+- **New:** Fields nested in a Repeater are taken into account
+- **New:** The Visual Trace starts from any field that has conditions, not only from fields used by others
+- **New:** The badges, the trace and the paste dialog can be used with the keyboard
+- **Improved:** Badges follow every rule change, addition, removal and field duplication right away
+- **Improved:** In the Gravity Forms Compact View, the badges now sit on the line of the field label, without repeating the native ID and conditional logic icon
+- **Improved:** Much faster on large forms
+- **Improved:** A field cannot be given conditions that depend on itself, nor conditions its type does not support
+- **Improved:** The map and the badges are fully translated into French
+- **Fixed:** Pasting conditions a second time also overwrote the fields chosen the first time
+- **Fixed:** Badge visibility preferences were not saved for administrators without the individual Gravity Forms capabilities, and the switches on the settings page did nothing
+- **Fixed:** Conditions based on part of a field, such as the first name, were missing from the "used by" badges and the trace
+- **Fixed:** Clicking a condition of a page or of the submit button did not open its settings
+- **Fixed:** The map read the value "0" as empty, showed special sources as "Field 0", and could attribute the conditions of an unnamed field to the previous one
+- **Fixed:** Another plugin loading its own Driver.js could break the Visual Trace
+- **Fixed:** The plugin no longer adds properties to the submit button of the saved form
+- **Security:** Field labels and values are escaped in the Visual Trace, and saving a preference requires a nonce
+- **Changed:** Requires PHP 7.4, like Gravity Forms 3, and WordPress 5.8, which the updater relies on
 
 ### 1.3.4 - 2026-06-02
 - **Fixed:** Resolved a fatal error (`Call to undefined method Parsedown::setSafeMode()`) when another plugin loads an older Parsedown version that lacks the `setSafeMode` method

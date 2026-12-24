@@ -1,11 +1,8 @@
 /**
  * Conditional Logic Map JavaScript
  *
- * Handles the Conditional Logic Map settings page functionality including:
- * - Copy to clipboard functionality
- * - Filter toggles for map display
- * - Full English mode conversion
- * - Field ID badge toggle
+ * Lays out the map of the Conditional Compass form settings page from the data sent by PHP, applies
+ * the display filters, copies the result, and saves the badge visibility preferences.
  *
  * @package Gravity_Conditional_Compass
  * @since 0.9.4
@@ -14,542 +11,208 @@
 (function ($) {
 	'use strict';
 
-	// Ensure translations are available
-	if (typeof gfCondLogicMapL10n === 'undefined') {
-		console.warn('Gravity Conditional Compass Map: Translations not loaded');
+	var data = window.gfccMap;
+
+	if (!data) {
+		console.warn('Gravity Forms Conditional Compass: map data not loaded');
 		return;
 	}
 
+	var i18n = data.i18n;
+	var noticeTimer = null;
+
 	/**
-	 * Main Conditional Logic Map object
-	 *
-	 * @type {Object}
+	 * Fill in %s, %1$s, %2$s... Functions are used so that "$&" in a label stays literal.
 	 */
-	var ConditionalLogicMap = {
-		/**
-		 * Original map content (with markers)
-		 *
-		 * @type {string}
-		 */
-		originalContent: '',
+	function format(pattern) {
+		var values = Array.prototype.slice.call(arguments, 1);
 
-		/**
-		 * Cached DOM elements
-		 *
-		 * @type {Object}
-		 */
-		elements: {},
+		return pattern.replace(/%(?:(\d)\$)?s/g, function (match, position) {
+			return values[position ? position - 1 : 0];
+		});
+	}
 
-		/**
-		 * Compiled regex patterns for better performance
-		 *
-		 * @type {Object}
-		 */
-		patterns: {
-			fieldIdStart: /\[FIELD-ID-START\]/g,
-			fieldIdEnd: /\[FIELD-ID-END\]/g,
-			fieldTypeStart: /\[FIELD-TYPE-START\]/g,
-			fieldTypeEnd: /\[FIELD-TYPE-END\]/g,
-			unusedStart: /\[UNUSED-START\]/g,
-			unusedEnd: /\[UNUSED-END\]/g,
-			unusedBlock: /\[UNUSED-START\][\s\S]*?\[UNUSED-END\]\s*\n?/g,
-			dependsOnLine: /^[ \t]*╚═\[[^\]]*]═> .*$(?:\r?\n)?/gm,
-			usedByLine: /^[ \t]*└─> IS USED BY .*$(?:\r?\n)?/gm,
-			fieldNumber: /\[FIELD-ID-START\]Field \d+\[FIELD-ID-END\]\s*/g,
-			fieldType: /\[FIELD-TYPE-START\]\[.*?\]\[FIELD-TYPE-END\]\s*/g,
-			fieldLine: /\[FIELD-ID-START\]Field (\d+)\[FIELD-ID-END\]\s*\[FIELD-TYPE-START\]\[([^\]]+)\]\s*\[FIELD-TYPE-END\]\s*"([^"]+)"/,
-			showIfLine: /╚═\[(SHOW IF|HIDE IF)\]═>\s*\[FIELD-ID-START\]Field (\d+)\[FIELD-ID-END\]\s*"([^"]+)"\s*(.+)/,
-			logicType: /^\s+\[(ALL|ANY)\]/,
-			usedByMarker: /└─> IS USED BY/,
-			fieldIdInText: /\[FIELD-ID-START\]Field \d+\[FIELD-ID-END\]\s*/g,
-			fieldTypeInText: /\[FIELD-TYPE-START\].*?\[FIELD-TYPE-END\]\s*/g,
-		},
+	function getFieldNumber(id) {
+		return id === 'submit' ? '' : format(i18n.fieldNumber, id);
+	}
 
-		/**
-		 * Initialize all functionality
-		 *
-		 * @return {void}
-		 */
-		init: function () {
-			this.cacheElements();
-			this.initCopyButton();
-			this.initTextareaInteractions();
-			this.initFilterToggles();
-			// Note: Field ID badge toggle is handled by gf-conditional-compass.js
-			// via initGlobalFieldIdToggle() which handles all three toggles
-		},
+	function join(parts) {
+		return parts.filter(Boolean).join(' ');
+	}
 
-		/**
-		 * Cache frequently used DOM elements
-		 *
-		 * @return {void}
-		 */
-		cacheElements: function () {
-			this.elements = {
-				textarea: $('#gfcl-map-textarea'),
-				copyButton: $('#gfcl-copy-map'),
-				copyNotice: $('#gfcl-copy-notice'),
-				copyNoticeText: $('#gfcl-copy-notice .gfcl-copy-notice-text'),
-				hideFieldNumber: $('#gfcl-hide-field-number'),
-				hideFieldType: $('#gfcl-hide-field-type'),
-				hideUnused: $('#gfcl-hide-unused'),
-				hideUsedBy: $('#gfcl-hide-used-by'),
-				hideDependsOn: $('#gfcl-hide-depends-on'),
-				fullEnglish: $('#gfcl-full-english-toggle'),
-			};
-		},
+	/**
+	 * Detailed map: every field, what it depends on and what uses it.
+	 */
+	function renderMap(map, filters) {
+		var lines = [map.title, new Array(80).join('═'), ''];
+		var byId = {};
 
+		if (!map.items.length) {
+			return lines.concat(i18n.noFields).join('\n');
+		}
 
-		/**
-		 * Initialize copy to clipboard functionality
-		 *
-		 * @return {void}
-		 */
-		initCopyButton: function () {
-			var self = this;
-			var copyButton = this.elements.copyButton;
-			var textarea = this.elements.textarea;
-			var notice = this.elements.copyNotice;
-			var noticeText = this.elements.copyNoticeText;
+		map.items.forEach(function (item) {
+			byId[item.id] = item;
+		});
 
-			if (!copyButton.length || !textarea.length) {
+		map.items.forEach(function (item) {
+			if (filters.hideUnused && !item.groups.length && !item.usedBy.length) {
 				return;
 			}
 
-			copyButton.on('click', function (e) {
-				e.preventDefault();
-				self.copyToClipboard(textarea, notice, noticeText);
+			lines.push(join([
+				filters.hideNumber ? '' : getFieldNumber(item.id),
+				filters.hideType ? '' : '[' + item.type + ']',
+				'"' + item.label + '"'
+			]));
+
+			if (!filters.hideDependsOn) {
+				item.groups.forEach(function (group) {
+					var action = (group.isNext ? i18n.nextButton + ' - ' : '') + (group.isHide ? i18n.hideIf : i18n.showIf);
+
+					group.rules.forEach(function (rule, position) {
+						if (position > 0) {
+							lines.push('      [' + (group.isAny ? i18n.any : i18n.all) + ']');
+						}
+
+						lines.push('  ╚═[' + action + ']═> ' + join([
+							rule.isField && !filters.hideNumber ? getFieldNumber(rule.source) : '',
+							'"' + rule.label + '"',
+							rule.condition
+						]));
+					});
+				});
+			}
+
+			if (!filters.hideUsedBy) {
+				item.usedBy.forEach(function (usage) {
+					var user = byId[usage.id];
+
+					lines.push('  └─> ' + join([
+						i18n.isUsedBy,
+						filters.hideNumber || usage.id === 'submit' ? '"' + (user.label || user.type) + '"' : getFieldNumber(usage.id),
+						usage.id === 'submit' ? '[' + user.type + ']' : '',
+						usage.isNext ? '[' + i18n.nextButton + ']' : '',
+						format(i18n.condition, usage.condition)
+					]));
+				});
+			}
+
+			lines.push('');
+		});
+
+		return lines.join('\n');
+	}
+
+	/**
+	 * Natural language: one sentence per field that has conditions.
+	 */
+	function renderSentences(map) {
+		var sentences = [];
+
+		map.items.forEach(function (item) {
+			item.groups.forEach(function (group) {
+				var conditions = group.rules.map(function (rule) {
+					return rule.isField
+						? format(i18n.conditionPart, rule.label || i18n.unnamed, rule.source, rule.condition)
+						: rule.label + ' ' + rule.condition;
+				});
+
+				var start = item.id === 'submit' ? i18n.sentenceStartSubmit : (group.isNext ? i18n.sentenceStartNext : i18n.sentenceStart);
+
+				sentences.push(
+					format(start, item.label || item.type, item.id) +
+					' ' + (group.isHide ? i18n.willBeHidden : i18n.willBeShown) +
+					' ' + conditions.join(group.isAny ? i18n.connectorOr : i18n.connectorAnd) + '.'
+				);
 			});
-		},
+		});
 
-		/**
-		 * Copy textarea content to clipboard
-		 *
-		 * @param {jQuery} textarea   Textarea element
-		 * @param {jQuery} notice      Notice element
-		 * @param {jQuery} noticeText  Notice text element
-		 * @return {void}
-		 */
-		copyToClipboard: function (textarea, notice, noticeText) {
-			var self = this;
+		return [map.title].concat(sentences).join('\n\n');
+	}
 
-			// Select the textarea content
+	function render() {
+		if (!data.map) {
+			return;
+		}
+
+		function isChecked(id) {
+			return $('#' + id).is(':checked');
+		}
+
+		$('#gfcl-map-textarea').val(isChecked('gfcl-full-english-toggle')
+			? renderSentences(data.map)
+			: renderMap(data.map, {
+				hideNumber: isChecked('gfcl-hide-field-number'),
+				hideType: isChecked('gfcl-hide-field-type'),
+				hideUnused: isChecked('gfcl-hide-unused'),
+				hideUsedBy: isChecked('gfcl-hide-used-by'),
+				hideDependsOn: isChecked('gfcl-hide-depends-on')
+			}));
+	}
+
+	function showNotice(isSuccess, message) {
+		var $notice = $('#gfcl-copy-notice');
+
+		$notice.find('.gfcl-copy-notice-text').text(message);
+		$notice.find('.dashicons').toggleClass('dashicons-yes-alt', isSuccess).toggleClass('dashicons-warning', !isSuccess);
+		$notice.toggleClass('success', isSuccess).toggleClass('error', !isSuccess).stop(true, true).fadeIn(300);
+
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(function () {
+			$notice.fadeOut(300);
+		}, 3000);
+	}
+
+	function copyMap() {
+		var textarea = document.getElementById('gfcl-map-textarea');
+
+		function fallback() {
+			var isCopied = false;
+
 			textarea.focus();
 			textarea.select();
 
 			try {
-				textarea[0].setSelectionRange(0, textarea.val().length);
-			} catch (e) {
-				// setSelectionRange may fail in some browsers, continue anyway
+				isCopied = document.execCommand('copy');
+			} catch (error) {
+				// Reported by the notice below.
 			}
 
-			// Try to copy using the Clipboard API (modern browsers)
-			if (navigator.clipboard && navigator.clipboard.writeText) {
-				navigator.clipboard.writeText(textarea.val())
-					.then(function () {
-						self.showNotice(notice, noticeText, 'success', gfCondLogicMapL10n.copiedToClipboard);
-					})
-					.catch(function () {
-						// Fallback to execCommand
-						self.fallbackCopy(textarea, notice, noticeText);
-					});
-			} else {
-				// Fallback to execCommand for older browsers
-				this.fallbackCopy(textarea, notice, noticeText);
-			}
-		},
-
-		/**
-		 * Fallback copy method using execCommand
-		 *
-		 * @param {jQuery} textarea   Textarea element
-		 * @param {jQuery} notice      Notice element
-		 * @param {jQuery} noticeText  Notice text element
-		 * @return {void}
-		 */
-		fallbackCopy: function (textarea, notice, noticeText) {
-			var self = this;
-			var successful = false;
-
-			try {
-				successful = document.execCommand('copy');
-			} catch (err) {
-				// execCommand may fail, show error
-			}
-
-			if (successful) {
-				this.showNotice(notice, noticeText, 'success', gfCondLogicMapL10n.copiedToClipboard);
-			} else {
-				this.showNotice(notice, noticeText, 'error', gfCondLogicMapL10n.copyFailed);
-			}
-		},
-
-		/**
-		 * Show copy notice
-		 *
-		 * @param {jQuery} notice     Notice element
-		 * @param {jQuery} noticeText Notice text element
-		 * @param {string} type       Notice type (success/error)
-		 * @param {string} message    Notice message
-		 * @return {void}
-		 */
-		showNotice: function (notice, noticeText, type, message) {
-			// Update notice content
-			noticeText.text(message);
-
-			// Remove previous type classes
-			notice.removeClass('success error');
-
-			// Add current type class
-			notice.addClass(type);
-
-			// Update dashicon
-			var icon = notice.find('.dashicons');
-			icon.removeClass('dashicons-yes-alt dashicons-warning');
-			if (type === 'success') {
-				icon.addClass('dashicons-yes-alt');
-			} else {
-				icon.addClass('dashicons-warning');
-			}
-
-			// Show notice
-			notice.fadeIn(300);
-
-			// Hide notice after 3 seconds
-			setTimeout(function () {
-				notice.fadeOut(300);
-			}, 3000);
-		},
-
-		/**
-		 * Initialize textarea interactions
-		 *
-		 * @return {void}
-		 */
-		initTextareaInteractions: function () {
-			var textarea = this.elements.textarea;
-
-			if (!textarea.length) {
-				return;
-			}
-
-			// Store original content
-			this.originalContent = textarea.val();
-
-			// Clean markers from initial display
-			this.cleanAndDisplayContent(this.originalContent);
-		},
-
-		/**
-		 * Clean markers from content and display
-		 *
-		 * Uses compiled regex patterns for better performance.
-		 *
-		 * @param {string} content Content to clean
-		 * @return {void}
-		 */
-		cleanAndDisplayContent: function (content) {
-			var textarea = this.elements.textarea;
-			var patterns = this.patterns;
-
-			// Remove field/type/unused marker tags but keep their visible text
-			var cleaned = content
-				.replace(patterns.fieldIdStart, '')
-				.replace(patterns.fieldIdEnd, '')
-				.replace(patterns.fieldTypeStart, '')
-				.replace(patterns.fieldTypeEnd, '')
-				.replace(patterns.unusedStart, '')
-				.replace(patterns.unusedEnd, '');
-
-			textarea.val(cleaned);
-		},
-
-		/**
-		 * Initialize filter toggles
-		 *
-		 * @return {void}
-		 */
-		initFilterToggles: function () {
-			var self = this;
-			var elements = this.elements;
-
-			// Validate required elements exist
-			if (!elements.hideFieldNumber.length || !elements.hideFieldType.length || !elements.textarea.length) {
-				return;
-			}
-
-			// Add change event listeners to toggles
-			elements.hideFieldNumber.on('change', function () {
-				self.applyFilters();
-			});
-
-			elements.hideFieldType.on('change', function () {
-				self.applyFilters();
-			});
-
-			if (elements.hideUnused.length) {
-				elements.hideUnused.on('change', function () {
-					self.applyFilters();
-				});
-			}
-
-			if (elements.hideUsedBy.length) {
-				elements.hideUsedBy.on('change', function () {
-					self.applyFilters();
-				});
-			}
-
-			if (elements.hideDependsOn.length) {
-				elements.hideDependsOn.on('change', function () {
-					self.applyFilters();
-				});
-			}
-
-			if (elements.fullEnglish.length) {
-				elements.fullEnglish.on('change', function () {
-					self.applyFilters();
-				});
-			}
-		},
-
-		/**
-		 * Convert map to full English format
-		 * Only shows fields with conditional logic (SHOW IF/HIDE IF conditions)
-		 *
-		 * @param {string} content Original map content
-		 * @return {string} Full English formatted content
-		 */
-		convertToFullEnglish: function (content) {
-			var lines = content.split('\n');
-			var result = [];
-			var currentField = null;
-			var currentConditions = [];
-			var currentLogicType = 'all'; // 'all' or 'any'
-			var currentAction = null;
-			var title = '';
-			var patterns = this.patterns;
-
-			// Extract title from first line (before separator)
-			if (lines.length > 0 && lines[0].trim() !== '') {
-				title = lines[0].trim();
-			}
-
-			// Parse the map line by line
-			for (var i = 0; i < lines.length; i++) {
-				var line = lines[i];
-
-				// Skip title line (already extracted)
-				if (i === 0 && title) {
-					continue;
-				}
-
-				// Skip separator lines
-				if (line.indexOf('═') === 0 && line.trim().length > 10) {
-					continue;
-				}
-
-				// Skip "No fields found" message
-				if (line.indexOf('No fields found') !== -1) {
-					continue;
-				}
-
-				// Detect field line: Field N [Type] "Label"
-				var fieldMatch = line.match(patterns.fieldLine);
-				if (fieldMatch) {
-					// Process previous field if exists
-					if (currentField && currentConditions.length > 0) {
-						result.push(this.formatFullEnglishSentence(currentField, currentConditions, currentLogicType, currentAction));
-					}
-
-					// Start new field
-					currentField = {
-						id: fieldMatch[1],
-						type: fieldMatch[2],
-						label: fieldMatch[3]
-					};
-					currentConditions = [];
-					currentLogicType = 'all';
-					currentAction = null;
-					continue;
-				}
-
-				// Detect SHOW IF or HIDE IF condition
-				var showIfMatch = line.match(patterns.showIfLine);
-				if (showIfMatch && currentField) {
-					var action = showIfMatch[1];
-					var conditionFieldId = showIfMatch[2];
-					var conditionFieldLabel = showIfMatch[3];
-					var conditionText = showIfMatch[4].trim();
-
-					// Set action for this field (should be same for all conditions)
-					if (!currentAction) {
-						currentAction = action;
-					}
-
-					// Format condition text
-					var formattedCondition = this.formatConditionText(conditionFieldLabel, conditionFieldId, conditionText);
-					currentConditions.push(formattedCondition);
-					continue;
-				}
-
-				// Detect logic type indicator [ALL] or [ANY]
-				var logicMatch = line.match(patterns.logicType);
-				if (logicMatch && currentField) {
-					currentLogicType = logicMatch[1].toLowerCase();
-					continue;
-				}
-
-				// Skip "IS USED BY" lines - we only care about SHOW IF/HIDE IF
-				if (patterns.usedByMarker.test(line)) {
-					continue;
-				}
-			}
-
-			// Process last field if exists
-			if (currentField && currentConditions.length > 0) {
-				result.push(this.formatFullEnglishSentence(currentField, currentConditions, currentLogicType, currentAction));
-			}
-
-			// Build final output with title
-			var output = [];
-			if (title) {
-				output.push(title);
-				output.push(''); // Empty line after title
-			}
-			if (result.length > 0) {
-				output.push(result.join('\n\n'));
-			}
-
-			return output.join('\n');
-		},
-
-		/**
-		 * Format condition text for full English
-		 *
-		 * @param {string} fieldLabel    Condition field label
-		 * @param {string} fieldId       Condition field ID
-		 * @param {string} conditionText Raw condition text
-		 * @return {string} Formatted condition text
-		 */
-		formatConditionText: function (fieldLabel, fieldId, conditionText) {
-			var patterns = this.patterns;
-
-			// Clean up the condition text - remove any remaining field ID markers
-			conditionText = conditionText
-				.replace(patterns.fieldIdInText, '')
-				.replace(patterns.fieldTypeInText, '')
-				.trim();
-
-			// Return formatted: "the [Label] field ([ID]) [condition]"
-			// Uses localized pattern: 'conditionPart' => 'the %1$s field (%2$s) %3$s'
-			var pattern = gfCondLogicMapL10n.conditionPart;
-			return pattern
-				.replace('%1$s', fieldLabel)
-				.replace('%2$s', fieldId)
-				.replace('%3$s', conditionText);
-		},
-
-		/**
-		 * Format full English sentence for a field
-		 *
-		 * @param {Object} field      Field object with id, type, label
-		 * @param {Array}  conditions Array of condition text strings
-		 * @param {string} logicType  'all' or 'any'
-		 * @param {string} action     'SHOW IF' or 'HIDE IF'
-		 * @return {string} Formatted sentence
-		 */
-		formatFullEnglishSentence: function (field, conditions, logicType, action) {
-			var actionText = action === 'SHOW IF' ? gfCondLogicMapL10n.willBeShown : gfCondLogicMapL10n.willBeHidden;
-
-			// Join conditions with AND or OR
-			var connector = logicType === 'all' ? gfCondLogicMapL10n.connectorAnd : gfCondLogicMapL10n.connectorOr;
-			var conditionsText = conditions.join(connector);
-
-			// Format: "The [Label] field ([ID]), will be shown if [conditions]."
-			// Uses localized pattern: 'sentenceStart' => 'The %1$s field (%2$s),'
-			var start = gfCondLogicMapL10n.sentenceStart
-				.replace('%1$s', field.label)
-				.replace('%2$s', field.id);
-
-			return start + ' ' + actionText + ' ' + conditionsText + '.';
-		},
-
-		/**
-		 * Apply filters to the textarea content
-		 *
-		 * @return {void}
-		 */
-		applyFilters: function () {
-			var content = this.originalContent;
-			var elements = this.elements;
-			var patterns = this.patterns;
-
-			// Get toggle states
-			var hideFieldNumberChecked = elements.hideFieldNumber.is(':checked');
-			var hideFieldTypeChecked = elements.hideFieldType.is(':checked');
-			var hideUnusedChecked = elements.hideUnused.length ? elements.hideUnused.is(':checked') : false;
-			var hideUsedByChecked = elements.hideUsedBy.length ? elements.hideUsedBy.is(':checked') : false;
-			var hideDependsOnChecked = elements.hideDependsOn.length ? elements.hideDependsOn.is(':checked') : false;
-			var fullEnglishChecked = elements.fullEnglish.length ? elements.fullEnglish.is(':checked') : false;
-
-			// If Full English mode is enabled, convert to full English format
-			if (fullEnglishChecked) {
-				content = this.convertToFullEnglish(this.originalContent);
-				elements.textarea.val(content);
-				return;
-			}
-
-			// Hide entire blocks for unused fields
-			if (hideUnusedChecked) {
-				content = content.replace(patterns.unusedBlock, '');
-			}
-
-			// Hide "DEPENDS ON" (SHOW/HIDE IF) dependencies
-			if (hideDependsOnChecked) {
-				content = content.replace(patterns.dependsOnLine, '');
-			}
-
-			// Hide "IS USED BY" dependencies
-			if (hideUsedByChecked) {
-				content = content.replace(patterns.usedByLine, '');
-			}
-
-			// Field number handling
-			if (hideFieldNumberChecked) {
-				// Remove the full "Field N" token everywhere
-				content = content.replace(patterns.fieldNumber, '');
-			} else {
-				// Keep "Field N" but remove the marker tags
-				content = content
-					.replace(patterns.fieldIdStart, '')
-					.replace(patterns.fieldIdEnd, '');
-			}
-
-			// Field type handling
-			if (hideFieldTypeChecked) {
-				// Remove the full "[Type]" token everywhere
-				content = content.replace(patterns.fieldType, '');
-			} else {
-				// Keep type label but remove the marker tags
-				content = content
-					.replace(patterns.fieldTypeStart, '')
-					.replace(patterns.fieldTypeEnd, '');
-			}
-
-			// Always strip any remaining unused markers from display
-			content = content
-				.replace(patterns.unusedStart, '')
-				.replace(patterns.unusedEnd, '');
-
-			elements.textarea.val(content);
+			showNotice(isCopied, isCopied ? i18n.copiedToClipboard : i18n.copyFailed);
 		}
-	};
 
-	/**
-	 * Initialize when document is ready
-	 */
-	$(document).ready(function () {
-		ConditionalLogicMap.init();
+		// The Clipboard API only exists on https:// and localhost.
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(textarea.value).then(function () {
+				showNotice(true, i18n.copiedToClipboard);
+			}, fallback);
+		} else {
+			fallback();
+		}
+	}
+
+	function savePreference() {
+		var input = this;
+		var config = data.preferences;
+
+		$.post(config.ajaxUrl, {
+			action: 'gfcc_save_editor_setting',
+			nonce: config.nonce,
+			setting: config.metaKeys[input.getAttribute('data-gfcc-preference')],
+			value: input.checked ? 1 : 0
+		}).fail(function () {
+			input.checked = !input.checked;
+			showNotice(false, config.saveFailed);
+		});
+	}
+
+	$(function () {
+		render();
+
+		$('.gfcl-map-container').on('change', '.gfcl-toggle-input', render);
+		$('#gfcl-copy-map').on('click', copyMap);
+		$('[data-gfcc-preference]').on('change', savePreference);
 	});
 
 })(jQuery);

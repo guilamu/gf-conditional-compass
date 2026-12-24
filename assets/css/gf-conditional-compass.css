@@ -29,8 +29,8 @@
     box-shadow: none;
 }
 
-/* Global hides driven by the three toggles */
-body.gfcc-hide-field-id-badges .gfcc-inline-field-id {
+/* Badge visibility preferences */
+body.gfcc-hide-field-id-badges .gfcc-inline-field-id:not([class*="gfcc-logic-type-"]) {
     display: none !important;
 }
 
@@ -41,6 +41,7 @@ body.gfcc-hide-cond-used .gfcc-cond-to-field-id {
 
 body.gfcc-hide-cond-depends .gfcc-cond-separator,
 body.gfcc-hide-cond-depends .gfcc-cond-field-id,
+body.gfcc-hide-cond-depends .gfcc-logic-type-next,
 body.gfcc-hide-cond-depends .gfcc-logic-type-all,
 body.gfcc-hide-cond-depends .gfcc-logic-type-any {
     display: none !important;
@@ -48,82 +49,6 @@ body.gfcc-hide-cond-depends .gfcc-logic-type-any {
 
 body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     display: none !important;
-}
-
-/* Global toggle group in "No field selected" panel */
-.gfcc-global-field-id-toggle {
-    margin-top: 12px;
-    padding-top: 8px;
-    border-top: 1px solid #dcdcde;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.gfcc-toggle-row {
-    display: flex;
-}
-
-/* Toggle styles (mirrors map toggles) */
-.gfcc-toggle {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    user-select: none;
-    position: relative;
-}
-
-.gfcc-toggle-input {
-    position: absolute;
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
-.gfcc-toggle-slider {
-    position: relative;
-    display: inline-block;
-    width: 40px;
-    height: 22px;
-    background-color: #dcdcde;
-    border-radius: 22px;
-    transition: background-color 0.3s ease;
-    flex-shrink: 0;
-}
-
-.gfcc-toggle-slider::before {
-    content: '';
-    position: absolute;
-    width: 16px;
-    height: 16px;
-    left: 3px;
-    top: 3px;
-    background-color: #ffffff;
-    border-radius: 50%;
-    transition: transform 0.3s ease;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-.gfcc-toggle-input:checked+.gfcc-toggle-slider {
-    background-color: #3858e9;
-}
-
-.gfcc-toggle-input:checked+.gfcc-toggle-slider::before {
-    transform: translateX(18px);
-}
-
-.gfcc-toggle-input:focus+.gfcc-toggle-slider {
-    box-shadow: 0 0 0 2px rgba(56, 88, 233, 0.3);
-}
-
-.gfcc-toggle-label {
-    font-size: 13px;
-    color: #1d2327;
-}
-
-.gfcc-toggle:hover .gfcc-toggle-label {
-    color: #0a4b78;
 }
 
 .gfield-admin-wrapper.gfcc-has-badge-row {
@@ -144,6 +69,11 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
 .gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-separator,
 .gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-to-separator {
     margin-bottom: 0;
+}
+
+/* An arrow and the badge it introduces */
+.gfcc-badge-lead {
+    display: contents;
 }
 
 /* Existing badge and tooltip styles (unchanged) */
@@ -178,7 +108,6 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
-    z-index: 9999;
 }
 
 .gfcc-cond-field-id:hover {
@@ -186,7 +115,7 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     border-color: #ff9f2e;
     transform: translateY(-1px);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    z-index: 99999999;
+    z-index: 100;
 }
 
 .gfcc-cond-field-id-any {
@@ -230,7 +159,6 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
-    z-index: 9999;
 }
 
 .gfcc-cond-to-field-id:hover {
@@ -238,7 +166,7 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     border-color: #3a7bc8;
     transform: translateY(-1px);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    z-index: 99999999;
+    z-index: 100;
 }
 
 .gfcc-logic-type-all {
@@ -247,7 +175,12 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     border-radius: 3px;
     position: relative;
     cursor: help;
-    z-index: 9999;
+}
+
+.gfcc-logic-type-next {
+    border-radius: 3px;
+    position: relative;
+    cursor: help;
 }
 
 .gfcc-logic-type-any {
@@ -256,36 +189,39 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     border-radius: 3px;
     position: relative;
     cursor: help;
-    z-index: 9999;
 }
 
 .gfcc-logic-type-all:hover,
 .gfcc-logic-type-any:hover {
-    z-index: 99999999;
+    z-index: 100;
 }
 
-/* Tooltip styles unchanged ... */
-.gfcc-logic-type-all:hover::after,
-.gfcc-logic-type-any:hover::after {
+/* Tooltips */
+.gfcc-field-badges [data-tooltip]:hover::after,
+.gfcc-field-badges [data-tooltip]:focus-visible::after {
     content: attr(data-tooltip);
     position: absolute;
     bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
+    left: -4px;
+    width: max-content;
+    max-width: min(360px, 50vw);
+    box-sizing: border-box;
     background-color: #333;
     color: #fff;
     padding: 0.5rem 0.75rem;
     border-radius: 4px;
-    white-space: nowrap;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.4;
     font-size: 0.75rem;
     margin-bottom: 0.5rem;
-    z-index: 99999999 !important;
+    z-index: 100;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
     pointer-events: none;
 }
 
-.gfcc-logic-type-all:hover::before,
-.gfcc-logic-type-any:hover::before {
+.gfcc-field-badges [data-tooltip]:hover::before,
+.gfcc-field-badges [data-tooltip]:focus-visible::before {
     content: "";
     position: absolute;
     bottom: 100%;
@@ -293,40 +229,15 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     transform: translateX(-50%);
     border: 6px solid transparent;
     border-top-color: #333;
-    z-index: 99999999 !important;
+    z-index: 100;
     pointer-events: none;
 }
 
-.gfcc-cond-field-id:hover::after,
-.gfcc-cond-to-field-id:hover::after {
-    content: attr(data-tooltip);
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    background-color: #333;
-    color: #fff;
-    padding: 0.5rem 0.75rem;
-    border-radius: 4px;
-    white-space: nowrap;
-    font-size: 0.75rem;
-    margin-bottom: 0.5rem;
-    z-index: 99999999 !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-    pointer-events: none;
-}
-
-.gfcc-cond-field-id:hover::before,
-.gfcc-cond-to-field-id:hover::before {
-    content: "";
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 6px solid transparent;
-    border-top-color: #333;
-    z-index: 99999999 !important;
-    pointer-events: none;
+.gfcc-field-badges [role="button"]:focus-visible,
+.gfcc-vt-field-link:focus-visible {
+    outline: 2px solid #3858e9;
+    outline-offset: 1px;
+    z-index: 100;
 }
 
 .gfcc-cond-separator.collapsed,
@@ -366,7 +277,6 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
-    z-index: 10;
 }
 
 .gfcc-copy-conditions-btn:hover,
@@ -375,7 +285,6 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     border-color: #9966d9;
     transform: translateY(-1px);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    outline: none;
 }
 
 /* Modal overlay — separate fixed element (sibling of #gfcc-modal) */
@@ -491,9 +400,6 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
 }
 
 /* Search */
-.gfcc-modal-search {
-}
-
 .gfcc-modal-search input {
     width: 100%;
     padding: 8px 12px;
@@ -580,10 +486,17 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     margin-top: 2px;
 }
 
-/* source field highlight */
-.gfcc-modal-field-item.source-field {
-    opacity: 0.5;
-    pointer-events: none;
+.gfcc-modal-field-label .gfcc-modal-field-note {
+    display: block;
+    font-size: 11px;
+    font-style: italic;
+    margin-top: 2px;
+}
+
+/* Fields the copied conditions rely on */
+.gfcc-modal-field-item.disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 /* Footer */
@@ -662,4 +575,121 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     to {
         opacity: 0;
     }
+}
+
+/* Editor Preferences section */
+.gfcc-flyout-separator {
+    border-top: 1px solid #e1e7ec;
+    margin: 20px 0 10px;
+    padding-top: 10px;
+}
+
+.gfcc-flyout-separator strong {
+    display: block;
+    font-size: 13px;
+    color: #3a4a5b;
+    margin-bottom: 4px;
+}
+
+.gfcc-flyout-toggle {
+    margin: 6px 0;
+}
+
+/* ===== Gravity Forms Compact View =====
+   Everything sits on the line of the field label (or of the submit button), with the shape of the
+   native badges. #gform_fields is there to outweigh the Gravity Forms rules. */
+.gform-compact-view #gform_fields .gfcc-has-badge-row {
+    column-gap: 10px;
+    row-gap: 6px;
+}
+
+.gform-compact-view #gform_fields .gfield:not(#field_submit, .gfield--type-repeater) > .gfcc-has-badge-row > .gfield-admin-icons {
+    margin-inline-end: -10px;
+}
+
+.gform-compact-view #gform_fields .gfcc-has-badge-row > .gf_clear {
+    display: none;
+}
+
+.gform-compact-view #gform_fields .gfcc-has-badge-row > .gfield-compact-icons,
+.gform-compact-view #gform_fields .gfcc-has-badge-row > .admin-hidden-markup {
+    padding-inline: 0 !important;
+}
+
+.gform-compact-view #gform_fields .gfcc-has-badge-row > .gfcc-field-badges {
+    order: 2;
+    display: flex;
+    flex: 1 1 9rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    line-height: 1;
+}
+
+/* Badges that do not fit next to the label wrap below it, not below the drag handle and the icon
+   (96px together). The indent is taken back by an empty item, so it only shows on a new line. It
+   cannot be a padding of the row: Gravity Forms hides the field icon when the row gets narrow. */
+.gform-compact-view #gform_fields .gfield:not(#field_submit, .gfield--type-repeater) > .gfcc-has-badge-row::after {
+    content: "";
+    order: 1;
+    display: block;
+    width: 0;
+    height: 0;
+    margin-inline-end: -106px;
+}
+
+.gform-compact-view #gform_fields .gfield:not(#field_submit, .gfield--type-repeater) > .gfcc-has-badge-row > .gfcc-field-badges {
+    margin-inline-start: 96px;
+}
+
+.gform-compact-view #gform_fields .gfield--type-repeater > .gfcc-has-badge-row > .gfcc-field-badges {
+    margin-inline-start: 10px;
+}
+
+.gform-compact-view .gfcc-field-badges :is(.gfcc-inline-field-id, .gfcc-cond-field-id, .gfcc-cond-to-field-id, .gfcc-copy-conditions-btn) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 25px;
+    height: 25px;
+    margin: 0;
+    padding: 0 7px;
+    border-radius: 3px;
+}
+
+.gform-compact-view .gfcc-field-badges :is(.gfcc-cond-separator, .gfcc-cond-to-separator) {
+    margin: 0 1px 0 6px;
+}
+
+.gform-compact-view .gfcc-badge-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* The icon and the color already tell what the numbers are */
+.gform-compact-view .gfcc-badge-prefix {
+    display: none;
+}
+
+/* Copy shows up on the field being pointed at, selected or browsed with the keyboard */
+.gform-compact-view .gfcc-field-badges > .gfcc-copy-conditions-btn {
+    order: 1;
+    opacity: 0;
+}
+
+.gform-compact-view .gfield:hover > .gfield-admin-wrapper > .gfcc-field-badges > .gfcc-copy-conditions-btn,
+.gform-compact-view .gfield.field_selected > .gfield-admin-wrapper > .gfcc-field-badges > .gfcc-copy-conditions-btn,
+.gform-compact-view .gfcc-field-badges:focus-within > .gfcc-copy-conditions-btn {
+    opacity: 1;
+}
+
+/* One ID and one conditional logic icon are enough. The native ones stay for whoever hides ours. */
+body:not(.gfcc-hide-field-id-badges) .gform-compact-view .gfcc-has-badge-row > .gfield-compact-icons > .gfield-compact-icon--id,
+body:not(.gfcc-hide-cond-depends) .gform-compact-view .gfcc-has-badge-row > .gfield-compact-icons > .gfield-compact-icon--conditional,
+body:not(.gfcc-hide-field-id-badges, .gfcc-hide-cond-depends) .gform-compact-view .gfcc-has-badge-row > .gfield-compact-icons {
+    display: none !important;
 }

@@ -67,21 +67,21 @@ class GFCC_GitHub_Updater
      *
      * @var string
      */
-    private const REQUIRES_WP = '5.0';
+    private const REQUIRES_WP = '5.8';
 
     /**
      * WordPress version tested up to.
      *
      * @var string
      */
-    private const TESTED_WP = '6.7';
+    private const TESTED_WP = '7.2';
 
     /**
      * Minimum PHP version required.
      *
      * @var string
      */
-    private const REQUIRES_PHP = '7.0';
+    private const REQUIRES_PHP = '7.4';
 
     /**
      * Minimum Gravity Forms version required.
@@ -112,6 +112,13 @@ class GFCC_GitHub_Updater
     private const CACHE_EXPIRATION = 43200;
 
     /**
+     * How long to wait after a failed request, in seconds.
+     *
+     * @var int
+     */
+    private const FAILURE_EXPIRATION = 1800;
+
+    /**
      * Optional GitHub token for private repos or rate limits.
      *
      * @var string
@@ -140,8 +147,9 @@ class GFCC_GitHub_Updater
     {
         $release_data = get_transient(self::CACHE_KEY);
 
-        if (false !== $release_data && is_array($release_data)) {
-            return $release_data;
+        if (is_array($release_data)) {
+            // An empty array is a recent failure: do not make every admin page wait for GitHub again.
+            return $release_data ? $release_data : null;
         }
 
         $headers = array();
@@ -161,32 +169,40 @@ class GFCC_GitHub_Updater
         );
 
         if (is_wp_error($response)) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(self::PLUGIN_NAME . ' Update Error: ' . $response->get_error_message());
-            }
-            return null;
+            return self::remember_failure($response->get_error_message());
         }
 
         $response_code = wp_remote_retrieve_response_code($response);
         if (200 !== $response_code) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(self::PLUGIN_NAME . ' Update Error: HTTP ' . $response_code);
-            }
-            return null;
+            return self::remember_failure('HTTP ' . $response_code);
         }
 
         $release_data = json_decode(wp_remote_retrieve_body($response), true);
 
         if (empty($release_data['tag_name'])) {
-            if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log(self::PLUGIN_NAME . ' Update Error: No tag_name in release');
-            }
-            return null;
+            return self::remember_failure('No tag_name in release');
         }
 
         set_transient(self::CACHE_KEY, $release_data, self::CACHE_EXPIRATION);
 
         return $release_data;
+    }
+
+    /**
+     * Log a failed request and skip the next ones for a while.
+     *
+     * @param string $message Reason of the failure.
+     * @return null
+     */
+    private static function remember_failure(string $message)
+    {
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            error_log(self::PLUGIN_NAME . ' Update Error: ' . $message);
+        }
+
+        set_transient(self::CACHE_KEY, array(), self::FAILURE_EXPIRATION);
+
+        return null;
     }
 
     /**
@@ -302,7 +318,7 @@ class GFCC_GitHub_Updater
             require_once ABSPATH . 'wp-admin/includes/plugin.php';
         }
 
-        $plugin_file = WP_PLUGIN_DIR . '/' . self::PLUGIN_FILE;
+        $plugin_file = GFFIELDIDCOND_PLUGIN_DIR . 'gf-conditional-compass.php';
         $plugin_data = get_plugin_data($plugin_file, false, false);
         $release_data = self::get_release_data();
         $installed_version = $plugin_data['Version'] ?? '1.0.0';
@@ -464,7 +480,7 @@ class GFCC_GitHub_Updater
      */
     private static function parse_readme(): array
     {
-        $readme_path = WP_PLUGIN_DIR . '/' . dirname(self::PLUGIN_FILE) . '/README.md';
+        $readme_path = GFFIELDIDCOND_PLUGIN_DIR . 'README.md';
 
         if (!file_exists($readme_path)) {
             return array();
@@ -569,17 +585,17 @@ class GFCC_GitHub_Updater
      */
     private static function tables_to_divs(string $html): string
     {
-        $converted = preg_replace_callback('/<table>(.*?)<\/table>/s', function ($matches) {
+        $converted = preg_replace_callback('/<table\b[^>]*>(.*?)<\/table>/s', function ($matches) {
             $table_html = $matches[1];
             $output = '<div class="md-table">';
 
-            preg_match_all('/<tr>(.*?)<\/tr>/s', $table_html, $rows);
+            preg_match_all('/<tr\b[^>]*>(.*?)<\/tr>/s', $table_html, $rows);
 
             foreach ($rows[1] as $index => $row_content) {
                 $is_header = (0 === $index && false !== strpos($table_html, '<thead>'));
                 $row_class = $is_header ? 'md-tr md-th' : 'md-tr';
 
-                preg_match_all('/<t[hd]>(.*?)<\/t[hd]>/s', $row_content, $cells);
+                preg_match_all('/<t[hd]\b[^>]*>(.*?)<\/t[hd]>/s', $row_content, $cells);
 
                 $output .= '<div class="' . $row_class . '">';
                 foreach ($cells[1] as $cell) {
