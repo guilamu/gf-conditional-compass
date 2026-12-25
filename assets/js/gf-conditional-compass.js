@@ -334,10 +334,14 @@
 		return attributes;
 	}
 
-	function separatorHtml(className, title, isCollapsed, isMirrored) {
+	// Drawn inline: a separate image may be missing or blocked, and would leave no arrow at all.
+	var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="13 13 102 102" width="13" height="13" aria-hidden="true" focusable="false">' +
+		'<path d="M13 32h19l7 13-7 12.5L25.5 45H13zM13 83.5h13L58 32h31.5V19.5l25.5 19-25.5 19V45H64L32 96H13zM58 70.5l6.5 13h25v-13l25.5 19-25.5 19V96H58l-7.5-13.5z"/></svg>';
+
+	function separatorHtml(className, title, isCollapsed) {
 		return badgeHtml(
 			className + (isCollapsed ? ' collapsed' : ''),
-			'<img src="' + escapeHtml(data.iconUrl) + '" style="width:15px;height:15px;display:block;' + (isMirrored ? 'transform:scaleX(-1);' : '') + '" alt="" />',
+			ARROW_SVG,
 			buttonAttributes({ title: title, 'aria-label': title, 'aria-expanded': isCollapsed ? 'false' : 'true' })
 		);
 	}
@@ -353,8 +357,8 @@
 		);
 
 		// An arrow stays on the line of the first badge it introduces.
-		function withArrow(arrowHtml, badges) {
-			return badges.length ? '<span class="gfcc-badge-lead">' + arrowHtml + badges[0] + '</span>' + badges.slice(1).join('') : '';
+		function withArrow(side, arrowHtml, badges) {
+			return badges.length ? '<span class="gfcc-badge-lead gfcc-badge-lead-' + side + '">' + arrowHtml + badges[0] + '</span>' + badges.slice(1).join('') : '';
 		}
 
 		// "Depends on" badges
@@ -413,8 +417,8 @@
 		});
 
 		return html +
-			withArrow(separatorHtml('gfcc-cond-separator', i18n.hasConditionalLogic, state.from, false), dependsOn) +
-			withArrow(separatorHtml('gfcc-cond-to-separator', i18n.usedInConditionalLogic, state.to, true), usedBy);
+			withArrow('depends', separatorHtml('gfcc-cond-separator', i18n.hasConditionalLogic, state.from), dependsOn) +
+			withArrow('used', separatorHtml('gfcc-cond-to-separator', i18n.usedInConditionalLogic, state.to), usedBy);
 	}
 
 	/**

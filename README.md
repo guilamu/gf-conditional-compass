@@ -7,7 +7,7 @@ Display field IDs, conditional logic badges, and an interactive visual trace dir
 
 ## Inspect Conditional Logic
 
-![Plugin Screenshot](https://github.com/guilamu/gf-conditional-compass/blob/main/screenshot-3.png)![Plugin Screenshot](https://github.com/guilamu/gf-conditional-compass/blob/main/screenshot-2.png)
+![Badges in the form editor, Visual Trace and Conditional Logic Map](https://github.com/guilamu/gf-conditional-compass/blob/main/screenshot-overview.png)
 
 - See field IDs inline with supported fields in the Gravity Forms editor, including section breaks
 - Open a field's conditional logic settings by clicking any dependency badge in the builder canvas
@@ -92,7 +92,7 @@ gf-conditional-compass/
 ├── gf-conditional-compass.php                  # Main plugin bootstrap
 ├── README.md                                   # Plugin documentation
 ├── LICENSE                                     # Plugin license
-├── randomize.png                               # Arrow icon for badges
+├── randomize.png                               # Original of the arrow icon, now drawn inline
 ├── assets/
 │   ├── css/
 │   │   ├── driver.css                          # Driver.js styles (Visual Trace)
@@ -118,6 +118,10 @@ gf-conditional-compass/
 ```
 
 ## Changelog
+
+### 1.4.1 - 2026-12-25
+- **Fixed:** The arrows between the badges now have the same space on both sides, in the regular view and in the Compact View
+- **Fixed:** The arrows are drawn by the plugin itself instead of being loaded as an image, so they show even where the image is blocked or missing
 
 ### 1.4.0 - 2026-12-24
 - **New:** Gravity Forms No-Conflict Mode is supported. Until now it removed the plugin's scripts, which left only the plain ID badges in the editor

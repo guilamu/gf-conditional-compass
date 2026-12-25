@@ -1,10 +1,10 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Gravity Forms Conditional Compass 1.4.0\n"
+"Project-Id-Version: Gravity Forms Conditional Compass 1.4.1\n"
 "Report-Msgid-Bugs-To: https://github.com/guilamu/gf-conditional-compass/issues\n"
-"POT-Creation-Date: 2026-12-24 09:54+0000\n"
-"PO-Revision-Date: 2026-12-24 09:54+0000\n"
+"POT-Creation-Date: 2026-12-25 09:16+0000\n"
+"PO-Revision-Date: 2026-12-25 09:16+0000\n"
 "Last-Translator: \n"
 "Language-Team: French\n"
 "Language: fr_FR\n"
@@ -122,193 +122,193 @@ msgstr "Année dernière"
 msgid "Next Year"
 msgstr "Année prochaine"
 
-#: gf-conditional-compass.php:222
+#: gf-conditional-compass.php:221
 msgid "field"
 msgstr "champ"
 
-#: gf-conditional-compass.php:223
+#: gf-conditional-compass.php:222
 msgid "Page break"
 msgstr "Saut de page"
 
-#: gf-conditional-compass.php:224 includes/class-gf-conditional-compass-map.php:282
+#: gf-conditional-compass.php:223 includes/class-gf-conditional-compass-map.php:282
 msgid "Submit button"
 msgstr "Bouton d'envoi"
 
 #. translators: %s: name of a Page field
-#: gf-conditional-compass.php:226
+#: gf-conditional-compass.php:225
 #, php-format
 msgid "Next button of %s"
 msgstr "Bouton Suivant de %s"
 
-#: gf-conditional-compass.php:227
+#: gf-conditional-compass.php:226
 msgid "will be displayed if"
 msgstr "sera affiché si"
 
-#: gf-conditional-compass.php:228 includes/class-gf-conditional-compass-map.php:153
+#: gf-conditional-compass.php:227 includes/class-gf-conditional-compass-map.php:153
 msgid "will be hidden if"
 msgstr "sera masqué si"
 
-#: gf-conditional-compass.php:229 includes/class-gf-conditional-compass-map.php:392
+#: gf-conditional-compass.php:228 includes/class-gf-conditional-compass-map.php:392
 msgid "is empty"
 msgstr "est vide"
 
-#: gf-conditional-compass.php:230 includes/class-gf-conditional-compass-map.php:396
+#: gf-conditional-compass.php:229 includes/class-gf-conditional-compass-map.php:396
 msgid "is not empty"
 msgstr "n'est pas vide"
 
-#: gf-conditional-compass.php:231
+#: gf-conditional-compass.php:230
 msgid "Has conditional logic"
 msgstr "A une logique conditionnelle"
 
-#: gf-conditional-compass.php:232
+#: gf-conditional-compass.php:231
 msgid "Used in conditional logic"
 msgstr "Utilisé dans la logique conditionnelle"
 
-#: gf-conditional-compass.php:233
+#: gf-conditional-compass.php:232
 msgid "Used as condition in"
 msgstr "Utilisé comme condition dans"
 
-#: gf-conditional-compass.php:234
+#: gf-conditional-compass.php:233
 msgid "All conditions must be met"
 msgstr "Toutes les conditions doivent être remplies"
 
-#: gf-conditional-compass.php:235
+#: gf-conditional-compass.php:234
 msgid "Any condition can be met"
 msgstr "N'importe quelle condition peut être remplie"
 
-#: gf-conditional-compass.php:236 includes/class-gf-conditional-compass-map.php:154
+#: gf-conditional-compass.php:235 includes/class-gf-conditional-compass-map.php:154
 msgid " AND "
 msgstr " ET "
 
-#: gf-conditional-compass.php:237 includes/class-gf-conditional-compass-map.php:155
+#: gf-conditional-compass.php:236 includes/class-gf-conditional-compass-map.php:155
 msgid " OR "
 msgstr " OU "
 
-#: gf-conditional-compass.php:238
+#: gf-conditional-compass.php:237
 msgid "Is used by field "
 msgstr "Est utilisé par le champ "
 
-#: gf-conditional-compass.php:239
+#: gf-conditional-compass.php:238
 msgid "This field is not part of any conditional logic."
 msgstr "Ce champ n'intervient dans aucune logique conditionnelle."
 
-#: gf-conditional-compass.php:240
+#: gf-conditional-compass.php:239
 msgid "Trace the conditional logic of this field"
 msgstr "Suivre la logique conditionnelle de ce champ"
 
-#: gf-conditional-compass.php:241
+#: gf-conditional-compass.php:240
 msgid "Previous"
 msgstr "Précédent"
 
-#: gf-conditional-compass.php:242
+#: gf-conditional-compass.php:241
 msgid "Next"
 msgstr "Suivant"
 
-#: gf-conditional-compass.php:243
+#: gf-conditional-compass.php:242
 msgid "Done"
 msgstr "Terminé"
 
-#: gf-conditional-compass.php:244
+#: gf-conditional-compass.php:243
 msgid "Close"
 msgstr "Fermer"
 
 #. translators: 1: current step, 2: number of steps
-#: gf-conditional-compass.php:246
+#: gf-conditional-compass.php:245
 #, php-format
 msgid "%1$s of %2$s"
 msgstr "%1$s sur %2$s"
 
 #. translators: %d: field ID
-#: gf-conditional-compass.php:248 gf-conditional-compass.php:328
+#: gf-conditional-compass.php:247 gf-conditional-compass.php:327
 #, php-format
 msgid "ID: %d"
 msgstr "ID : %d"
 
 #. translators: %s: field ID used in a condition. Keep it very short.
-#: gf-conditional-compass.php:250
+#: gf-conditional-compass.php:249
 #, php-format
 msgid "COND: %s"
 msgstr "COND : %s"
 
-#: gf-conditional-compass.php:251
+#: gf-conditional-compass.php:250
 msgid "SUBMIT"
 msgstr "ENVOI"
 
-#: gf-conditional-compass.php:252
+#: gf-conditional-compass.php:251
 msgid "NEXT"
 msgstr "SUIVANT"
 
-#: gf-conditional-compass.php:253 includes/class-gf-conditional-compass-map.php:141
+#: gf-conditional-compass.php:252 includes/class-gf-conditional-compass-map.php:141
 msgid "ALL"
 msgstr "TOUTES"
 
-#: gf-conditional-compass.php:254 includes/class-gf-conditional-compass-map.php:142
+#: gf-conditional-compass.php:253 includes/class-gf-conditional-compass-map.php:142
 msgid "ANY"
 msgstr "AU MOINS UNE"
 
-#: gf-conditional-compass.php:255
+#: gf-conditional-compass.php:254
 msgid "COPY"
 msgstr "COPIER"
 
-#: gf-conditional-compass.php:256
+#: gf-conditional-compass.php:255
 msgid "Copy Conditions"
 msgstr "Copier les conditions"
 
 #. translators: %d: number of fields
-#: gf-conditional-compass.php:258
+#: gf-conditional-compass.php:257
 #, php-format
 msgid "Paste Conditions to %d field(s)"
 msgstr "Coller les conditions sur %d champ(s)"
 
 #. translators: %s: field ID
-#: gf-conditional-compass.php:260
+#: gf-conditional-compass.php:259
 #, php-format
 msgid "Paste conditions from field %s to"
 msgstr "Coller les conditions du champ %s vers"
 
-#: gf-conditional-compass.php:261
+#: gf-conditional-compass.php:260
 msgid "Cancel"
 msgstr "Annuler"
 
-#: gf-conditional-compass.php:262
+#: gf-conditional-compass.php:261
 msgid "Search fields..."
 msgstr "Rechercher des champs..."
 
-#: gf-conditional-compass.php:263
+#: gf-conditional-compass.php:262
 msgid "No conditions to copy on this field."
 msgstr "Aucune condition à copier sur ce champ."
 
 #. translators: %d: number of fields
-#: gf-conditional-compass.php:265
+#: gf-conditional-compass.php:264
 #, php-format
 msgid "Conditions pasted to %d field(s)!"
 msgstr "Conditions collées sur %d champ(s) !"
 
-#: gf-conditional-compass.php:266
+#: gf-conditional-compass.php:265
 msgid "Hide condition summaries"
 msgstr "Masquer les résumés de conditions"
 
-#: gf-conditional-compass.php:267
+#: gf-conditional-compass.php:266
 msgid "Gravity Forms has no conditional logic for this type of field."
 msgstr "Gravity Forms ne propose pas de logique conditionnelle pour ce type de champ."
 
-#: gf-conditional-compass.php:268
+#: gf-conditional-compass.php:267
 msgid "These conditions depend on this field."
 msgstr "Ces conditions dépendent de ce champ."
 
-#: gf-conditional-compass.php:269 includes/class-gf-conditional-compass-map.php:484
+#: gf-conditional-compass.php:268 includes/class-gf-conditional-compass-map.php:484
 msgid "Hide Field ID badges"
 msgstr "Masquer les badges d'ID de champ"
 
-#: gf-conditional-compass.php:270 includes/class-gf-conditional-compass-map.php:490
+#: gf-conditional-compass.php:269 includes/class-gf-conditional-compass-map.php:490
 msgid "Hide \"Depends on\" badges"
 msgstr "Masquer les badges \"Dépend de\""
 
-#: gf-conditional-compass.php:271 includes/class-gf-conditional-compass-map.php:496
+#: gf-conditional-compass.php:270 includes/class-gf-conditional-compass-map.php:496
 msgid "Hide \"Used by\" badges"
 msgstr "Masquer les badges \"Utilisé par\""
 
-#: gf-conditional-compass.php:272 includes/class-gf-conditional-compass-map.php:502
+#: gf-conditional-compass.php:271 includes/class-gf-conditional-compass-map.php:502
 msgid "Hide \"Copy\" badges"
 msgstr "Masquer les badges \"Copier\""
 

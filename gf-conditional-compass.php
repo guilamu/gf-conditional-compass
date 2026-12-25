@@ -4,7 +4,7 @@
  * Plugin Name: Gravity Forms Conditional Compass
  * Plugin URI: https://github.com/guilamu/gf-conditional-compass
  * Description: Display field IDs and conditional logic dependencies in the Gravity Forms editor with live updates and clickable badges
- * Version: 1.4.0
+ * Version: 1.4.1
  * Author: Guilamu
  * Author URI: https://github.com/guilamu
  * Text Domain: gf-conditional-compass
@@ -21,7 +21,7 @@ if (! defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('GFFIELDIDCOND_VERSION', '1.4.0');
+define('GFFIELDIDCOND_VERSION', '1.4.1');
 define('GFFIELDIDCOND_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('GFFIELDIDCOND_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -214,7 +214,6 @@ function gf_field_id_cond_enqueue_scripts()
 	wp_enqueue_script('gf-conditional-compass', GFFIELDIDCOND_PLUGIN_URL . 'assets/js/gf-conditional-compass.js', array('jquery', 'gfcc-driver'), GFFIELDIDCOND_VERSION, true);
 
 	$data = array(
-		'iconUrl'       => GFFIELDIDCOND_PLUGIN_URL . 'randomize.png',
 		'preferences'   => gfcc_get_preferences_config(),
 		'operators'     => gfcc_get_operator_labels(),
 		'specialFields' => gfcc_get_special_field_labels(),

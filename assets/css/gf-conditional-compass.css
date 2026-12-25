@@ -5,10 +5,8 @@
     font-size: 0.6875rem;
     font-weight: 600;
     padding: 0.1125rem 0.4625rem;
-    margin-bottom: 0.5rem;
     display: inline-block;
     vertical-align: middle;
-    margin-right: 0.25rem;
     cursor: pointer;
     transition: all 0.2s ease;
 }
@@ -34,11 +32,13 @@ body.gfcc-hide-field-id-badges .gfcc-inline-field-id:not([class*="gfcc-logic-typ
     display: none !important;
 }
 
+body.gfcc-hide-cond-used .gfcc-badge-lead-used,
 body.gfcc-hide-cond-used .gfcc-cond-to-separator,
 body.gfcc-hide-cond-used .gfcc-cond-to-field-id {
     display: none !important;
 }
 
+body.gfcc-hide-cond-depends .gfcc-badge-lead-depends,
 body.gfcc-hide-cond-depends .gfcc-cond-separator,
 body.gfcc-hide-cond-depends .gfcc-cond-field-id,
 body.gfcc-hide-cond-depends .gfcc-logic-type-next,
@@ -55,25 +55,36 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     flex-wrap: wrap;
 }
 
+.gfcc-field-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
 .gfield-admin-wrapper > .gfcc-field-badges-row {
-    display: block;
     flex: 0 0 100%;
     line-height: 1.3;
     margin: 0 0 0.75rem;
 }
 
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-inline-field-id,
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-field-id,
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-to-field-id,
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-copy-conditions-btn,
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-separator,
-.gfield-admin-wrapper > .gfcc-field-badges-row .gfcc-cond-to-separator {
-    margin-bottom: 0;
+/* An arrow and the badge it introduces. With the 4px gap, the 4px margin of the arrow leaves 8px
+   on both of its sides. */
+.gfcc-badge-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
 }
 
-/* An arrow and the badge it introduces */
-.gfcc-badge-lead {
-    display: contents;
+.gfcc-badge-lead svg {
+    display: block;
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+}
+
+.gfcc-cond-to-separator svg {
+    transform: scaleX(-1);
 }
 
 /* Existing badge and tooltip styles (unchanged) */
@@ -82,7 +93,7 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     align-items: center;
     justify-content: center;
     line-height: 1;
-    margin-right: 0.25rem;
+    margin: 0 4px;
     cursor: pointer;
     padding: 0;
     transition: transform 0.3s ease;
@@ -101,10 +112,8 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     font-size: 0.6875rem;
     font-weight: 600;
     padding: 0.1125rem 0.4625rem;
-    margin-bottom: 0.5rem;
     display: inline-block;
     vertical-align: middle;
-    margin-right: 0.25rem;
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
@@ -133,7 +142,7 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     align-items: center;
     justify-content: center;
     line-height: 1;
-    margin: 0 0.15rem 0.5rem 0.15rem;
+    margin: 0 4px;
     cursor: pointer;
     padding: 0;
     transition: transform 0.3s ease;
@@ -152,10 +161,8 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     font-size: 0.6875rem;
     font-weight: 600;
     padding: 0.1125rem 0.4625rem;
-    margin-bottom: 0.5rem;
     display: inline-block;
     vertical-align: middle;
-    margin-right: 0.25rem;
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
@@ -270,10 +277,8 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     font-size: 0.6875rem;
     font-weight: 600;
     padding: 0.1125rem 0.4625rem;
-    margin-bottom: 0.5rem;
     display: inline-block;
     vertical-align: middle;
-    margin-right: 0.25rem;
     cursor: pointer;
     position: relative;
     transition: all 0.2s ease;
@@ -618,11 +623,7 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
 
 .gform-compact-view #gform_fields .gfcc-has-badge-row > .gfcc-field-badges {
     order: 2;
-    display: flex;
     flex: 1 1 9rem;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
     min-width: 0;
     margin: 0;
     line-height: 1;
@@ -655,19 +656,8 @@ body.gfcc-hide-copy-badge .gfcc-copy-conditions-btn {
     box-sizing: border-box;
     min-width: 25px;
     height: 25px;
-    margin: 0;
     padding: 0 7px;
     border-radius: 3px;
-}
-
-.gform-compact-view .gfcc-field-badges :is(.gfcc-cond-separator, .gfcc-cond-to-separator) {
-    margin: 0 1px 0 6px;
-}
-
-.gform-compact-view .gfcc-badge-lead {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
 }
 
 /* The icon and the color already tell what the numbers are */
